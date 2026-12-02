@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 import { hideCommand, resetCommand, statsCommand } from "../../scripts/admin-lib";
 import {
   TEAMS,
+  addClaim,
   computeStats,
   hideName,
   openDb,
@@ -186,15 +187,18 @@ test("hide command refuses, and creates nothing, when there is no database", () 
 const ZERO_STATS = { players: 0, finishedRuns: 0, medianRunsPerPlayer: 0, touchShare: 0 };
 const countRows = (table: string) => (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-test("resetData deletes every run and player and keeps hidden names", () => {
+test("resetData deletes every run, player and name claim and keeps hidden names", () => {
   fixture(); // 9 runs (one abandoned) by 5 players
   hideName(db, "Rude", new Date("2026-11-28T15:00:00.000Z"));
+  addClaim(db, "ada", "a".repeat(32), "hash", new Date("2026-11-28T15:00:00.000Z"));
   expect(resetData(db)).toEqual({ runs: 9, players: 5 });
   expect(topTen(db)).toEqual([]);
   expect(computeStats(db)).toEqual(ZERO_STATS);
   expect(countRows("events")).toBe(0);
   expect(countRows("players")).toBe(0);
   expect(countRows("hidden_names")).toBe(1);
+  expect(countRows("name_claims")).toBe(0);
+  expect(countRows("name_claim_players")).toBe(0);
   expect(resetData(db)).toEqual({ runs: 0, players: 0 });
 });
 
@@ -220,7 +224,7 @@ test("reset command -- --yes empties runs and players, keeps hidden names, and p
   const r = resetCommand(["--", "--yes"], dir);
   db = openDb(join(dir, "app.db"));
   expect(r.code).toBe(0);
-  expect(r.out).toEqual(["reset: deleted 9 runs and 5 players (hidden names kept)"]);
+  expect(r.out).toEqual(["reset: deleted 9 runs and 5 players (name claims cleared, hidden names kept)"]);
   expect(topTen(db)).toEqual([]);
   expect(computeStats(db)).toEqual(ZERO_STATS);
   expect(countRows("hidden_names")).toBe(1);

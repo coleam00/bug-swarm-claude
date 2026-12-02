@@ -17,6 +17,13 @@
 // When the server stops (a redeploy), `restart` sends every socket `error restarting` and closes it
 // (the lives were already ended, Rooms.endAll; see lives.ts countsAsLife); from then on any socket is refused the same
 // way, so a quick reconnect can't join an arena on a server that is going away.
+// Who a socket is comes from the signed player session cookie its upgrade carried (session.ts,
+// verified in serve.ts into `session`): with one, the hello's player id is ignored and the
+// session's is used. Without one (bots, a page from before sessions) the hello's id is used, as
+// before, but it may not play any claimed name. A claimed name (claims.ts, owner ruling
+// 2026-12-02) is refused at hello with `error claimed` unless the session's player id is one
+// allowed to use it (`isClaimed`, read fresh from the database so a PIN given a moment ago counts). The same sweep checks it, so a name claimed while someone
+// else plays under it (or keeps respawning under it) is kicked within one sweep.
 // A socket may `watch` instead of saying hello (#79, the start screen): it gets a welcome with
 // `you: 0` and the arena's events and snapshots, takes no player slot, and its inputs are dropped.
 // Over the watcher cap it gets `error full` and is closed: MAX_WATCHERS server-wide, and (#119)
@@ -48,6 +55,7 @@ import {
   ERROR,
   ERROR_BUILD,
   ERROR_BUSY,
+  ERROR_CLAIMED,
   ERROR_FULL,
   ERROR_HELLO,
   ERROR_LIMIT,
@@ -102,6 +110,10 @@ export type SocketData = {
   liveTimer: ReturnType<typeof setInterval> | null;
   /** The name the socket joined with, once welcomed. */
   name: string | null;
+  /** The session's player id, once welcomed (null without a session): the name claim's check (`isClaimed`). */
+  player: string | null;
+  /** The player id the upgrade's signed session cookie proves (session.ts), or null. */
+  session: string | null;
   /** The watcher id while the socket watches an arena (Rooms.watch), else null. */
   watcher: number | null;
   /** The client's address (serve.ts, pickClientIp), which the address gate counts by. */
@@ -120,7 +132,7 @@ export type SocketData = {
 };
 
 /** The data a new socket starts with, passed to server.upgrade, with its client's address. */
-export function newSocketData(address = ""): SocketData {
+export function newSocketData(address = "", session: string | null = null): SocketData {
   return {
     limiter: createInputLimiter(),
     room: null,
@@ -129,6 +141,8 @@ export function newSocketData(address = ""): SocketData {
     lastHeard: 0,
     liveTimer: null,
     name: null,
+    player: null,
+    session,
     watcher: null,
     address,
     counted: false,
@@ -149,7 +163,15 @@ export type ArenaSocketOptions = {
   liveness?: Liveness;
   /** True for a name that may not play (hidden from the boards). Defaults to none. */
   isHidden?: (name: string) => boolean;
-  /** How often joined sockets are checked with `isHidden`, ms; tests shorten it. */
+  /**
+   * True when `name` is claimed and the session's player id (null: no session) may not use it
+   * (db.ts claimRefuses); "unknown" when that could not be read. Defaults to never. Called at hello
+   * and by the sweep, never in the tick. Unknown fails closed at hello (`busy`, which the page
+   * retries with backoff, rather than a final refusal over a passing fault) and leaves a player
+   * already in the arena alone in the sweep.
+   */
+  isClaimed?: (name: string, sessionPlayer: string | null) => boolean | "unknown";
+  /** How often joined sockets are checked with `isHidden` and `isClaimed`, ms; tests shorten it. */
   sweepMs?: number;
   /** The per-address limits (gate.ts); defaults to none (createOpenGate). serve.ts passes the real one. */
   gate?: AddressGate;
@@ -182,6 +204,7 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
   let logged = 0;
   let busyLoggedAt = -Infinity;
   const isHidden = opts.isHidden ?? (() => false);
+  const isClaimed = opts.isClaimed ?? (() => false);
   const teamOf = opts.teamOf ?? (() => null);
   const totals = opts.teamTotals ?? (() => Object.fromEntries(TEAMS.map((t) => [t, 0])) as Record<Team, number>);
   const sweepMs = opts.sweepMs ?? HIDE_SWEEP_MS;
@@ -220,9 +243,13 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
   // Runs only while someone is joined, so an idle server (and a test that never joins) has no timer.
   const sweep = () => {
     for (const ws of joined) {
-      if (ws.data.name !== null && isHidden(ws.data.name)) {
+      if (ws.data.name === null) continue;
+      if (isHidden(ws.data.name)) {
         joined.delete(ws);
         refuse(ws, ERROR_NAME);
+      } else if (isClaimed(ws.data.name, ws.data.player) === true) {
+        joined.delete(ws);
+        refuse(ws, ERROR_CLAIMED);
       }
     }
     if (joined.size === 0) stopSweep();
@@ -236,6 +263,12 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
     }
     const name = checkName(m.name);
     if (!name.ok || isBotName(name.name) || isHidden(name.name)) return refuse(ws, ERROR_NAME);
+    const claimed = isClaimed(name.name, ws.data.session);
+    if (claimed === "unknown") {
+      logRefusal(ws, "name claims unreadable");
+      return refuse(ws, ERROR_BUSY);
+    }
+    if (claimed) return refuse(ws, ERROR_CLAIMED);
     if (m.team !== "" && !isTeam(m.team)) return refuse(ws, ERROR_TEAM);
     // The people cap before the join limit: a page retrying `busy` spends none of its joins.
     if (rooms.full) {
@@ -256,11 +289,14 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
     if (ws.data.watcher !== null) rooms.unwatch(ws.data.watcher);
     ws.data.watcher = null;
     releaseWatch(ws);
-    const team = teamOf(m.player) ?? (isTeam(m.team) ? m.team : pickTeam(rooms.playingByTeam(), totals));
-    const entered = rooms.join(name.name, team, { playerKey: m.player, touch: m.touch }, (msg) => ws.send(msg) !== 0);
+    // The session's player when there is one: a hello can't speak for another player.
+    const playerKey = ws.data.session ?? m.player;
+    const team = teamOf(playerKey) ?? (isTeam(m.team) ? m.team : pickTeam(rooms.playingByTeam(), totals));
+    const entered = rooms.join(name.name, team, { playerKey, touch: m.touch }, (msg) => ws.send(msg) !== 0);
     ws.data.room = entered.room;
     ws.data.entity = entered.entity;
     ws.data.name = name.name;
+    ws.data.player = ws.data.session;
     ws.send(JSON.stringify(entered.welcome));
     joined.add(ws);
     if (!sweepTimer) sweepTimer = setInterval(sweep, sweepMs);

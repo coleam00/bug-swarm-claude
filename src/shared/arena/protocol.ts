@@ -38,10 +38,14 @@ export const [JOIN, LEAVE, OVER, DOWN, REVIVE, PICKUP, BLOCK, QUEEN, GOLDEN, GRE
  * JOINS_PER_ADDRESS_PER_MINUTE) or a hello refused because MAX_PEOPLE are playing (busy). The
  * socket closes after each. limit and busy (#104) came without a protocol version bump: a page
  * from before them passes an unknown code through, the close follows, and it rejoins with backoff.
+ * claimed (owner ruling 2026-12-02): the hello's name is claimed with a PIN (server/claims.ts) and
+ * this player id has not given it; final, the start screen asks for the PIN. Also without a
+ * version bump: a page from before it retries with backoff and is refused each time.
  */
-export const ERROR_CODES = ["version", "name", "team", "hello", "restarting", "build", "full", "limit", "busy"] as const;
+export const ERROR_CODES = ["version", "name", "team", "hello", "restarting", "build", "full", "limit", "busy", "claimed"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
-export const [ERROR_VERSION, ERROR_NAME, ERROR_TEAM, ERROR_HELLO, ERROR_RESTARTING, ERROR_BUILD, ERROR_FULL, ERROR_LIMIT, ERROR_BUSY] = ERROR_CODES;
+export const [ERROR_VERSION, ERROR_NAME, ERROR_TEAM, ERROR_HELLO, ERROR_RESTARTING, ERROR_BUILD, ERROR_FULL, ERROR_LIMIT, ERROR_BUSY, ERROR_CLAIMED] =
+  ERROR_CODES;
 
 /** The longest name a hello may carry before the server's name rules (rules.ts) even look at it. */
 export const HELLO_NAME_MAX = 64;

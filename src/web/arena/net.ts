@@ -2,7 +2,7 @@
 // server's messages handed to game.ts, and a rejoin with backoff (0.5 s doubling to 5 s) when the
 // connection drops, or goes silent: the server sends 20 snapshots a second, so SERVER_SILENT_MS
 // with nothing means it is gone even if no close arrived (a half-open connection). A refused name
-// or team, or another protocol version, does not retry. A redeploy (the server's `error
+// (hidden, or claimed by someone else with a PIN) or team, or another protocol version, does not retry. A redeploy (the server's `error
 // restarting`, then a close) shows "Reconnecting..." and rejoins the same way. A rejoin's hello
 // carries the build id of the first welcome; when the new server refuses it for another build (or
 // for this page's protocol version), the page is out of date: `newBuild` is called (game.ts
@@ -27,6 +27,7 @@ import {
   ERROR,
   ERROR_BUILD,
   ERROR_BUSY,
+  ERROR_CLAIMED,
   ERROR_FULL,
   ERROR_LIMIT,
   ERROR_NAME,
@@ -60,7 +61,7 @@ export function reconnectDelay(attempt: number): number {
 
 /** Errors after which rejoining can't help: the player has to change something first. */
 export function isFinalError(code: ErrorCode): boolean {
-  return code === ERROR_NAME || code === ERROR_TEAM || code === ERROR_VERSION;
+  return code === ERROR_NAME || code === ERROR_TEAM || code === ERROR_VERSION || code === ERROR_CLAIMED;
 }
 
 /**

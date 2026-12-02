@@ -63,6 +63,30 @@ export function openDb(path: string): Database {
     name_key TEXT PRIMARY KEY,
     at TEXT NOT NULL
   );`);
+  // Name claims (owner ruling 2026-12-02): a name (its nameKey) held with a 4-digit PIN, stored
+  // only as a hash. Not an account: no profile, no sign-in, no saved progress. `attempts` and
+  // `window_start` count unlock tries, so the lockout survives a redeploy.
+  db.exec(`CREATE TABLE IF NOT EXISTS name_claims (
+    name_key TEXT PRIMARY KEY,
+    pin_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    window_start INTEGER NOT NULL DEFAULT 0
+  );`);
+  // The browser player ids that may play under a claimed name: the claimer's, and each one that
+  // gave the right PIN since. No foreign key: a player can claim before their first life is saved.
+  db.exec(`CREATE TABLE IF NOT EXISTS name_claim_players (
+    name_key TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    PRIMARY KEY (name_key, player_id)
+  );`);
+  db.exec("CREATE INDEX IF NOT EXISTS name_claim_players_player ON name_claim_players(player_id);");
+  // The server's own secrets, made on first use: the player session's signing key (session.ts).
+  // Never sent anywhere, never deleted by reset.
+  db.exec(`CREATE TABLE IF NOT EXISTS server_secrets (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );`);
   return db;
 }
 
@@ -318,8 +342,79 @@ export function hideName(db: Database, name: string, at: Date): { key: string; p
 }
 
 /**
+ * True when `name` (any case, as nameKey reads it) is claimed and `playerId` is not one of the
+ * players allowed to play under it: the arena refuses that hello (`error claimed`). A null player
+ * (a socket with no session, session.ts) is refused every claimed name.
+ */
+export function claimRefuses(db: Database, name: string, playerId: string | null): boolean {
+  const key = nameKey(name);
+  if (playerId === null) return db.query("SELECT 1 FROM name_claims WHERE name_key = ?").get(key) !== null;
+  const row = db
+    .query(
+      `SELECT 1 AS refused FROM name_claims c WHERE c.name_key = ?
+       AND NOT EXISTS (SELECT 1 FROM name_claim_players p WHERE p.name_key = c.name_key AND p.player_id = ?)`,
+    )
+    .get(key, playerId) as { refused: number } | null;
+  return row !== null;
+}
+
+/** A name's claim as one player sees it: null when unclaimed, else its PIN hash and whether that player may use it. */
+export function findClaim(db: Database, key: string, playerId: string): { pinHash: string; mine: boolean } | null {
+  const row = db
+    .query(
+      `SELECT c.pin_hash AS pinHash, EXISTS (SELECT 1 FROM name_claim_players p WHERE p.name_key = c.name_key AND p.player_id = ?) AS mine
+       FROM name_claims c WHERE c.name_key = ?`,
+    )
+    .get(playerId, key) as { pinHash: string; mine: number } | null;
+  return row ? { pinHash: row.pinHash, mine: row.mine === 1 } : null;
+}
+
+/**
+ * Claims a name key for a player, in one transaction, unless it is claimed already: true when
+ * this call made the claim. The insert decides, so two claims racing for one name can't both win.
+ */
+export function addClaim(db: Database, key: string, playerId: string, pinHash: string, at: Date): boolean {
+  return db.transaction(() => {
+    const made = db
+      .query("INSERT INTO name_claims (name_key, pin_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(name_key) DO NOTHING")
+      .run(key, pinHash, at.toISOString());
+    if (made.changes === 0) return false;
+    db.query("INSERT OR IGNORE INTO name_claim_players (name_key, player_id) VALUES (?, ?)").run(key, playerId);
+    return true;
+  })();
+}
+
+/** True when some name claim allows this player id (so only its session may stand for it). */
+export function isClaimPlayer(db: Database, playerId: string): boolean {
+  return db.query("SELECT 1 FROM name_claim_players WHERE player_id = ? LIMIT 1").get(playerId) !== null;
+}
+
+/** Lets one more player id play under a claimed name (it gave the right PIN). */
+export function allowClaimPlayer(db: Database, key: string, playerId: string): void {
+  db.query("INSERT OR IGNORE INTO name_claim_players (name_key, player_id) VALUES (?, ?)").run(key, playerId);
+}
+
+/**
+ * Counts one unlock try on a claimed name and returns how many it has had in the current window
+ * (`windowMs` from the first), or null when the name is not claimed. Counted before the PIN is
+ * checked, in one statement, so tries racing each other are all counted.
+ */
+export function countUnlockTry(db: Database, key: string, nowMs: number, windowMs: number): number | null {
+  const row = db
+    .query(
+      `UPDATE name_claims SET
+         attempts = CASE WHEN ? - window_start >= ? THEN 1 ELSE attempts + 1 END,
+         window_start = CASE WHEN ? - window_start >= ? THEN ? ELSE window_start END
+       WHERE name_key = ? RETURNING attempts`,
+    )
+    .get(nowMs, windowMs, nowMs, windowMs, nowMs, key) as { attempts: number } | null;
+  return row?.attempts ?? null;
+}
+
+/**
  * Deletes every run (its run events) and every player, in one transaction, for a clean board
- * before the stream (`bun run reset`). Hidden names stay: moderation survives a wipe. Tables
+ * before the stream (`bun run reset`). Name claims go too, so names claimed while testing are free
+ * on stream. Hidden names stay: moderation survives a wipe. Tables
  * and the file stay too, since a running server holds them open. Returns what was deleted.
  */
 export function resetData(db: Database): { runs: number; players: number } {
@@ -330,6 +425,8 @@ export function resetData(db: Database): { runs: number; players: number } {
       .get(...EVENT_TYPES) as { n: number };
     db.query(`DELETE FROM events WHERE type IN (${marks})`).run(...EVENT_TYPES);
     const players = db.query("DELETE FROM players").run();
+    db.query("DELETE FROM name_claims").run();
+    db.query("DELETE FROM name_claim_players").run();
     return { runs: runs.n, players: players.changes };
   })();
 }

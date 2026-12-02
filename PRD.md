@@ -16,6 +16,7 @@ Release 1 played well alone, but the robot fired by itself, so there was little 
 ## Outcome
 
 - Opening the link shows the live arena behind a clean start screen: the title, a name field and a Play button; the server assigns the team (the side with fewer people playing now, then the lower team total, then Tabs; a player who has a team keeps it) and a short animation reveals it before the arena. A returning player sees one "Play as <name>" button and a small "change name" link that reopens the name field.
+- **Name claims (owner ruling, 2026-12-02):** a small "claim name" link adds a 4-digit PIN field; Play then claims the name (any case) for that browser. From then on the arena refuses the name from any other browser until it gives the PIN once, and anyone already playing under it is removed within seconds. A name claim is not an account: no profile, no sign-in, no email, and nothing saved but the claim. `bun run reset` clears claims; `hide` still hides a claimed name.
 - Joining drops you into the fullest arena that has room (up to 20 players), at a safe spot with 2 s of spawn protection. You see the others, their names and team colours, live. Arenas with fewer than 4 people are topped up with bots (marked "bot", never on the board), which leave as people arrive.
 - You move and aim separately and fire by holding. Shots travel; the gun overheats if held. A dash (1.5 s cooldown) moves you a short distance fast and makes you untouchable for a moment.
 - Swarm pressure is personal: it starts low with each life and rises with that life's age, so late joiners get an opening. Bugs chase the nearest player, so groups share pressure. The arena's wave clock (every 30 s) unlocks bug kinds and events, never raw spawn volume.
@@ -36,7 +37,7 @@ Release 1 played well alone, but the robot fired by itself, so there was little 
 - 20 Hz server ticks; clients predict their own movement and interpolate everything else about 100 ms behind, so controls feel immediate on a 100 ms connection.
 - Redeploy-safe: on shutdown every life in progress is ended and saved (except a 0-point life under 5 s, which is not a life); clients reconnect with backoff and reload when the server's build id changes.
 - Every name shown passes the name rules, and `bun run hide "<name>"` removes it from every board and every live arena within 5 seconds.
-- No account, no purchases, no ads, no audio.
+- No account, no purchases, no ads, no audio. A name claim with a 4-digit PIN is not an account (owner ruling, 2026-12-02); the PIN is stored only as a hash, never logged, and guesses are limited per name and per address.
 
 ## Acceptance (the whole release)
 
@@ -56,7 +57,7 @@ No phase gates: the owner (the orchestrator) files small items in dependency ord
 
 ## Non-goals
 
-- Accounts, sign-in, saved progress, purchases, ads, audio.
+- Accounts, sign-in, saved progress, purchases, ads, audio. (A name claim with a PIN is allowed: see "Decided by the owner (12/02/2026)".)
 - Friendly fire, except the grenade's blast.
 - Reading YouTube chat or any outside service.
 - A matchmaking service, regions, or more than one server process.
@@ -68,3 +69,7 @@ No phase gates: the owner (the orchestrator) files small items in dependency ord
 - Scores are computed by the server, so release 1's plausibility caps and the score review hold do not apply to arena lives.
 - Bots are allowed in arenas and in tests, always named with a `bot ` prefix the name rules reserve for the server, and never on any board or in `stats`.
 - Evidence of frame rate, touch and layout: Chrome on the factory's machine, headless or with device emulation, counts. Never ask for a physical device.
+
+## Decided by the owner (12/02/2026)
+
+- Players may claim their name on the leaderboard with a 4-digit PIN, so nobody else can play under a name someone already claimed. This is an approved exception to "no accounts": it is a name claim, not an account. No profile, sign-in, email or saved progress comes with it.

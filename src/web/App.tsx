@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject } from "react";
-import { ERROR_NAME, type ErrorCode } from "../shared/arena/protocol";
+import { ERROR_CLAIMED, ERROR_NAME, type ErrorCode } from "../shared/arena/protocol";
+import { CLAIM, PIN_LENGTH } from "../shared/claim";
 import { NAME_MAX, TEAMS, type Team } from "../server/rules";
 import { startBackdrop } from "./backdrop";
-import { fetchBest, fetchPlaying, fetchTeams, fetchTop, type Me, type TopRow } from "./api";
+import { claimName, ensureSession, fetchBest, fetchPlaying, fetchTeams, fetchTop, type Me, type TopRow } from "./api";
 import { startArena, startWatch, type ArenaHandle, type ArenaPlayer, type LifeSummary, type WatchHandle } from "./arena/game";
 import type { WatchConnection } from "./arena/net";
 import { BANNER_S } from "./arena/queenhud";
 import { restartIn } from "./game/guard";
 import { HINT_MS, hintLines, takeHintLife } from "./hint";
 import { fmt, topLine } from "./over";
-import { loadPlayer, setPlayerName, setPlayerTeam, takeRefusedName, takeUpdateReload, type Player } from "./player";
+import { loadPlayer, setPlayerId, setPlayerName, setPlayerTeam, takeRefusedName, takeUpdateReload, type Player } from "./player";
 import {
+  afterClaim,
+  askPin,
   changeName,
+  dropPin,
   nameMessage,
   openingNotice,
   playingLine,
@@ -38,7 +42,9 @@ import { TEAM_LOOK } from "./teams";
 // server to pick, and shows the team reveal over the arena while it connects: it lands on the team
 // the welcome names, which is stored from then on. A reload forced by a redeploy (a new build) skips
 // the start screen and the reveal and rejoins with the stored name and team; so does a reconnect. A name the server refuses (hidden by `bun run hide`, at
-// join or mid-life) brings the start screen back with "Pick a different name".
+// join or mid-life) brings the start screen back with "Pick a different name". A name someone
+// else claimed with a PIN (owner ruling 2026-12-02) brings it back with the name kept and a PIN
+// field to unlock it; "claim name" adds the PIN field, and Play claims the name before joining.
 // The start screen (#79) plays the live arena behind it: a watching connection (arena/game.ts
 // startWatch) fades in over the drawn backdrop once it shows an arena, and Play hands that
 // connection to the arena, so the player joins on the same socket.
@@ -47,6 +53,16 @@ type Phase = "setup" | "arena";
 
 /** Read once per page load (not in a state initializer, which StrictMode runs twice). */
 const updateReload = takeUpdateReload();
+
+/**
+ * The signed player session (server/session.ts), asked for once per page load, before the start
+ * screen's live arena opens its socket: the socket's upgrade carries the cookie, and the server
+ * reads who the player is from it (name claims). The id it stands for replaces the stored one.
+ * Never rejects: without a session play goes on, with no name claims.
+ */
+const session: Promise<void> = ensureSession(loadPlayer().id).then((id) => {
+  if (id !== "failed" && id !== loadPlayer().id) setPlayerId(id);
+});
 
 /** The life-over screen's first read: the server saves the life on the next turn of its event loop. */
 const FIRST_READ_MS = 300;
@@ -67,6 +83,16 @@ export function App() {
   const adopt = useRef<WatchConnection | null>(null);
   // The team reveal (#131): per Play press only, so a reconnect or an update reload never shows it.
   const [reveal, setReveal] = useState<{ ms: number; n: number } | null>(null);
+  // The server refused the name as claimed by someone else: the start screen asks for its PIN.
+  const [claimed, setClaimed] = useState(false);
+  // The session's player id, once it is known.
+  useEffect(() => {
+    let on = true;
+    void session.then(() => on && setPlayer((p) => (p.id === loadPlayer().id ? p : { ...p, id: loadPlayer().id })));
+    return () => {
+      on = false;
+    };
+  }, []);
 
   if (phase === "arena" && player.name !== null) {
     return (
@@ -88,6 +114,8 @@ export function App() {
               setPlayer(setPlayerName(null));
               setNotice(nameMessage("blocked"));
             } else setNotice(null);
+            // A claimed name: kept, and the start screen asks for its PIN.
+            setClaimed(code === ERROR_CLAIMED);
             setPhase("setup");
           }}
         />
@@ -99,8 +127,10 @@ export function App() {
     <StartScreen
       player={player}
       notice={notice}
+      claimed={claimed}
       watching={watching}
       onDone={(name, team) => {
+        setClaimed(false);
         // The watching socket becomes the player's (before the start screen unmounts and stops it).
         adopt.current = watching.current?.handoff() ?? null;
         setNotice(null);
@@ -119,16 +149,35 @@ export function App() {
 function StartScreen(props: {
   player: Player;
   notice: string | null;
+  claimed: boolean;
   watching: MutableRefObject<WatchHandle | null>;
   onDone: (name: string, team: Team | null) => void;
 }) {
   const { onDone } = props;
-  const [view, setView] = useState<StartView>(() => startView(props.player, props.notice));
+  const [view, setView] = useState<StartView>(() => startView(props.player, props.notice, props.claimed));
   const [value, setValue] = useState(view.name);
+  const [pin, setPin] = useState("");
+  // A claim on its way to the server: Play waits for it.
+  const [claiming, setClaiming] = useState(false);
 
   const act = (press: Press) => {
-    if (press.kind === "start") onDone(press.name, press.team);
-    else setView((v) => showMessage(v, press.text));
+    if (press.kind === "message") return setView((v) => showMessage(v, press.text));
+    if (!press.claim) return onDone(press.name, press.team);
+    if (claiming) return;
+    setClaiming(true);
+    const { intent, pin: given } = press.claim;
+    void session.then(() => claimName(press.name, given, intent)).then((outcome) => {
+      setClaiming(false);
+      const next = afterClaim(view, press.name, outcome);
+      if (next === "play") return onDone(press.name, press.team);
+      setPin("");
+      setView(next);
+    });
+  };
+  const enter = (e: ReactKeyboardEvent) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!e.repeat) act(pressEnter(view, value, pin));
   };
 
   // On "Play as", Enter plays even when nothing has focus (the button handles it when it has).
@@ -178,9 +227,14 @@ function StartScreen(props: {
           >
             Play as {view.name}
           </button>
-          <button type="button" className="start-change" onClick={() => setView(changeName(view))}>
-            change name
-          </button>
+          <div className="start-links">
+            <button type="button" className="start-change" onClick={() => setView(changeName(view))}>
+              change name
+            </button>
+            <button type="button" className="start-change" onClick={() => setView(askPin(view))}>
+              claim name
+            </button>
+          </div>
         </div>
       ) : (
         <div className="start-actions">
@@ -195,12 +249,26 @@ function StartScreen(props: {
               setValue(e.target.value);
               setView(typed);
             }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              e.preventDefault();
-              if (!e.repeat) act(pressEnter(view, value));
-            }}
+            onKeyDown={enter}
           />
+          {view.pin !== undefined && (
+            <input
+              aria-label={view.pin === CLAIM ? "Pick a 4-digit PIN" : "The name's PIN"}
+              placeholder={view.pin === CLAIM ? "Pick a 4-digit PIN" : "PIN"}
+              className="start-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus={view.message !== null}
+              maxLength={PIN_LENGTH}
+              value={pin}
+              onChange={(e) => {
+                setPin(e.target.value.replace(/[^0-9]/g, "").slice(0, PIN_LENGTH));
+                setView(typed);
+              }}
+              onKeyDown={enter}
+            />
+          )}
           {view.message && (
             <p role="alert" className="start-alert">
               {view.message}
@@ -212,10 +280,27 @@ function StartScreen(props: {
             className="start-play"
             style={{ background: view.team ? TEAM_LOOK[view.team].color : `linear-gradient(90deg, ${TEAMS.map((t) => TEAM_LOOK[t].color).join(", ")})` }}
             onKeyDown={holdEnter}
-            onClick={() => act(pressPlay(view, value))}
+            disabled={claiming}
+            onClick={() => act(pressPlay(view, value, pin))}
           >
-            Play
+            {view.pin === CLAIM ? "Claim and play" : "Play"}
           </button>
+          {view.pin === undefined ? (
+            <button type="button" className="start-change" onClick={() => setView(askPin(view))}>
+              claim name
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="start-change"
+              onClick={() => {
+                setPin("");
+                setView(dropPin(view));
+              }}
+            >
+              no PIN
+            </button>
+          )}
         </div>
       )}
     </main>
@@ -297,8 +382,11 @@ function StartBackdrop({ watching }: { watching: MutableRefObject<WatchHandle | 
   useEffect(() => {
     if (reducedMotion()) return;
     let handle: WatchHandle | null = null;
+    let on = true;
+    let ready = false;
     const begin = () => {
-      if (handle || document.hidden) return;
+      // Not before the session: the watch socket becomes the player's, so its upgrade must carry the cookie.
+      if (!on || !ready || handle || document.hidden) return;
       try {
         handle = startWatch(liveCanvas.current!, { live: setLive, unavailable: () => setLive(false), golden: showGold });
         watching.current = handle;
@@ -314,9 +402,13 @@ function StartBackdrop({ watching }: { watching: MutableRefObject<WatchHandle | 
       setLive(false);
     };
     const onVisibility = () => (document.hidden ? end() : begin());
-    begin();
+    void session.then(() => {
+      ready = true;
+      begin();
+    });
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      on = false;
       document.removeEventListener("visibilitychange", onVisibility);
       end();
     };

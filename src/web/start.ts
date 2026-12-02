@@ -4,16 +4,27 @@
 // "change name", gets the name field and one Play button. The server assigns the team (#131): a
 // player who has one keeps it (architecture.md, Data), a new one gets the side with fewer people
 // playing, and the reveal shows which.
+// Name claims (owner ruling 2026-12-02): "claim name" adds a 4-digit PIN field, and Play then
+// claims the name before joining. A name someone else claimed is refused at join (`error claimed`):
+// the field comes back with the name kept and a PIN field to unlock it. Without either, the start
+// screen is as before: the name field and Play.
+import { CLAIM, PIN, UNLOCK, type ClaimError, type ClaimIntent, type ClaimResult } from "../shared/claim";
 import { NAME_MAX, NAME_MIN, TEAMS, checkName, isBotName, type NameCheck, type Team } from "../server/rules";
 import { formatScore } from "./board/data";
 import type { Player } from "./player";
 
 export type StartView =
   | { kind: "returning"; name: string; team: Team }
-  | { kind: "entry"; name: string; team: Team | null; message: string | null };
+  /** `pin`, only while a PIN field shows: claim the name, or unlock one someone claimed. */
+  | { kind: "entry"; name: string; team: Team | null; message: string | null; pin?: ClaimIntent };
 
-/** What a press does: start a run as `name` (with the stored team, or null for the server to pick), or show one short message. */
-export type Press = { kind: "start"; name: string; team: Team | null } | { kind: "message"; text: string };
+/**
+ * What a press does: start a run as `name` (with the stored team, or null for the server to pick),
+ * first claiming or unlocking it with `claim` when the PIN field shows; or show one short message.
+ */
+export type Press =
+  | { kind: "start"; name: string; team: Team | null; claim?: { intent: ClaimIntent; pin: string } }
+  | { kind: "message"; text: string };
 
 export type NameRefusal = Extract<NameCheck, { ok: false }>["reason"];
 
@@ -37,10 +48,39 @@ export function openingNotice(refusedNow: boolean, storedName: string | null): s
   return storedName !== null && isBotName(storedName) ? BOT_NAME_MESSAGE : null;
 }
 
-/** The view on opening the page. `notice` is a message to show at once (a stored name now refused). */
-export function startView(player: Player, notice: string | null): StartView {
+/** Shown when the name was claimed by someone else, with the PIN field to unlock it. */
+export function claimedMessage(name: string): string {
+  return `${name} is claimed. Enter its PIN or pick another name`;
+}
+export const PIN_MESSAGE = "The PIN is 4 digits";
+export const WRONG_PIN_MESSAGE = "Wrong PIN";
+export const TOO_MANY_MESSAGE = "Too many tries. Wait a few minutes";
+export const CLAIM_FAILED_MESSAGE = "Couldn't reach the game. Try again";
+
+/**
+ * The view on opening the page. `notice` is a message to show at once (a stored name now refused).
+ * `claimed`: the server refused the stored name as claimed by someone else, so the field comes
+ * back with it and the PIN field to unlock it.
+ */
+export function startView(player: Player, notice: string | null, claimed = false): StartView {
+  if (claimed && player.name !== null) {
+    return { kind: "entry", name: player.name, team: player.team, message: claimedMessage(player.name), pin: UNLOCK };
+  }
   if (player.name !== null && player.team !== null && notice === null) return { kind: "returning", name: player.name, team: player.team };
   return { kind: "entry", name: player.name ?? "", team: player.team, message: notice };
+}
+
+/** "claim name": the name field (filled in) with a PIN field; Play claims the name, then plays. */
+export function askPin(view: StartView): StartView {
+  const { name, team } = view;
+  return { kind: "entry", name, team, message: null, pin: CLAIM };
+}
+
+/** "no PIN": back to the plain name field. */
+export function dropPin(view: StartView): StartView {
+  if (view.kind !== "entry" || view.pin === undefined) return view;
+  const { pin: _pin, ...rest } = view;
+  return { ...rest, message: null };
 }
 
 /** "change name": the name field and Play, filled in with the player's name and team. */
@@ -62,12 +102,30 @@ export function typed(view: StartView): StartView {
  * Play, or Enter. On "Play as" it plays. In the name field it checks the name: a bad one shows its
  * message, a good one starts with the stored team (null for a new player: the server picks).
  */
-export function pressPlay(view: StartView, raw: string): Press {
+export function pressPlay(view: StartView, raw: string, pin = ""): Press {
   if (view.kind === "returning") return { kind: "start", name: view.name, team: view.team };
   const checked = checkName(raw);
   if (!checked.ok) return { kind: "message", text: nameMessage(checked.reason) };
   if (isBotName(checked.name)) return { kind: "message", text: BOT_NAME_MESSAGE };
-  return { kind: "start", name: checked.name, team: view.team };
+  if (view.pin === undefined) return { kind: "start", name: checked.name, team: view.team };
+  if (!PIN.test(pin)) return { kind: "message", text: PIN_MESSAGE };
+  return { kind: "start", name: checked.name, team: view.team, claim: { intent: view.pin, pin } };
+}
+
+/**
+ * After a claim or unlock for `name`: play on any result; else the view to show. Claimed by
+ * someone else turns a claim into an unlock (the PIN field stays, asking for that name's PIN).
+ */
+export function afterClaim(view: StartView, name: string, outcome: ClaimResult | ClaimError | "failed"): "play" | StartView {
+  if (outcome === "claimed" || outcome === "mine" || outcome === "unlocked" || outcome === "free") return "play";
+  const { team } = view;
+  const entry = (message: string, pin: ClaimIntent | undefined = view.kind === "entry" ? view.pin : undefined): StartView =>
+    pin === undefined ? { kind: "entry", name, team, message } : { kind: "entry", name, team, message, pin };
+  if (outcome === "taken") return entry(claimedMessage(name), UNLOCK);
+  if (outcome === "pin") return entry(WRONG_PIN_MESSAGE);
+  if (outcome === "limit") return entry(TOO_MANY_MESSAGE);
+  if (outcome === "name") return entry(nameMessage("blocked"));
+  return entry(CLAIM_FAILED_MESSAGE);
 }
 
 /** Enter does what Play does. */

@@ -136,7 +136,7 @@ describe("with the right token", () => {
     seed();
     const r = await post(app(TOKEN), `${ADMIN_PREFIX}/reset`, JSON.stringify({ confirm: true }));
     expect(r.status).toBe(200);
-    expect(JSON.parse(r.body)).toEqual({ lines: ["reset: deleted 2 runs and 2 players (hidden names kept)"] });
+    expect(JSON.parse(r.body)).toEqual({ lines: ["reset: deleted 2 runs and 2 players (name claims cleared, hidden names kept)"] });
     expect(counts()).toEqual({ players: 0, events: 0 });
   });
 

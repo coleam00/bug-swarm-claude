@@ -5,7 +5,7 @@ Bug Swarm is a real-time multiplayer arena for a livestream audience: everyone w
 This is release 2. Release 1 (a single-player survival game where the robot fired on its own and play paused for upgrades) is kept on the `release-1` branch and its PRD in `docs/prd-release-1.md`, for history only. Where release 1 code, docs or tests contradict this file, this file wins.
 
 ## It is
-- A browser game that opens from a link in seconds, with a name, a team and no account.
+- A browser game that opens from a link in seconds, with a name, a team and no account. A player may claim their name with a 4-digit PIN so nobody else can play under it; that is a name claim, not an account (owner ruling, 2026-12-02).
 - **Multiplayer for real:** you see the other players in your arena move, aim, shoot, go down and get revived, live. A busy stream fills several arenas; each holds up to 20 players. A quiet arena is topped up with a few clearly marked bots so nobody plays alone.
 - **A skill game:** you aim every shot, and shots travel, so you lead moving targets. Holding the trigger overheats the gun, so bursts beat spraying. A short dash with a cooldown gets you out of trouble if you time it. Every bug kind shows a readable tell before it does something dangerous, and each needs a different answer: dodge, sidestep, flank, or focus fire with others. A good player scores many times what a player who only runs around scores.
 - **Co-op inside, competition outside:** everyone in an arena fights the same swarm. A downed player is revived by anyone standing next to them, from either team. Every point counts for your team, Tabs or Spaces.
@@ -18,7 +18,7 @@ This is release 2. Release 1 (a single-player survival game where the robot fire
 - Single-player. No mode where you play alone against a local simulation.
 - Auto-aim or auto-fire. Nothing shoots for you (a CI drone pickup is a short, visible exception you earned).
 - Player-versus-player damage, except the grenade's blast.
-- An account system or saved progress between lives.
+- An account system or saved progress between lives. A name claim (a name held with a 4-digit PIN: no profile, no sign-in, no email, nothing saved but the claim) is the one exception, by owner ruling on 2026-12-02.
 - Monetized: no purchases, no ads.
 - Audio, this release.
 - Connected to YouTube chat or any other outside service.
@@ -30,7 +30,7 @@ Release 1's look carries over and grows: everything is drawn in code on the canv
 - **Bugs:** release 1's beetle bodies with animated legs, one colour and size per kind, each with a tell you can read from across the screen (a dasher crouches and glows before it lunges; a spitter swells before it spits).
 - **Shots:** bright streaks with a glow; hits spark, kills burst into particles with a floating score. Heat is a small arc around your robot that fills as you fire and flashes before it locks.
 - **Text:** big, bold, readable on a phone and on a stream shown small. Screens are clean: no rule lists, no fine print.
-- **The start screen sells the game:** the live arena plays behind it (real bots fighting the swarm), with the title, a name field and a Play button on top; the server assigns the team.
+- **The start screen sells the game:** the live arena plays behind it (real bots fighting the swarm), with the title, a name field and a Play button on top, and a small "claim name" link that adds a PIN field; the server assigns the team.
 The look never costs frames: 60 fps with a full arena (20 players, 150 bugs and their shots) on a mid-range laptop and phone. If an effect costs frames, it gets simpler.
 
 ## Principles
@@ -40,7 +40,7 @@ The look never costs frames: 60 fps with a full arena (20 players, 150 bugs and 
 - **Fair drop-in:** a viewer who joins an hour into the stream gets the same gentle opening as one who joined at the start.
 - **Merges happen live.** The game redeploys on every merge during the stream: clients reconnect on their own, reload to the new version, and a life in progress is saved, never lost silently (a 0-point life under 5 s is not a life: #114).
 - **Time to the next life beats everything:** no menus or confirmations between a life ending and dropping back in.
-- **Clean screens:** the start screen is the title, a name field and a Play button; the server assigns the team. Rules appear only as a short message when something is wrong.
+- **Clean screens:** the start screen is the title, a name field and a Play button (plus a small "claim name" link; the PIN field shows only when asked for, or when the name is claimed); the server assigns the team. Rules appear only as a short message when something is wrong.
 - Anything a viewer types that appears on screen passes the name rules first. The stream is public.
 - Every new bug, pickup or effect is small enough to ship in one pull request, because chat will ask for them live.
 

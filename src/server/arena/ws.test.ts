@@ -1,6 +1,6 @@
 // The arena over real WebSockets: the real server (startServer) on an ephemeral port, real
 // clients, everything closed before each test ends (no spawned processes: #41).
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,10 +10,11 @@ import { endLife } from "../../shared/arena/sim";
 import { placeBug, placePickup } from "../../shared/arena/testkit";
 import { encodeHello, encodeInput, encodeVisibility, encodeWatch, parseServerMessage, type ServerMessage, type Snapshot, type Welcome, type WireSnapshot } from "../../shared/arena/protocol";
 import { createSnapshotReader } from "../../shared/arena/view";
-import { computeStats, findPlayer, hideName, openDb, playerBest, teamTotals, topTen, upsertPlayer } from "../db";
+import { addClaim, allowClaimPlayer, computeStats, findPlayer, hideName, openDb, playerBest, teamTotals, topTen, upsertPlayer } from "../db";
 import { TOP_CACHE_MS } from "../app";
 import { startServer, type RunningServer, type ServerOptions } from "../serve";
 import { HIDE_SWEEP_MS as REAL_HIDE_SWEEP_MS } from "./sockets";
+import { SESSION_COOKIE, sessionKey, signSession } from "../session";
 import type { ArenaStats } from "./rooms";
 
 const TIMEOUT = 15_000;
@@ -58,8 +59,12 @@ type Client = {
   close: () => Promise<void>;
 };
 
-async function connect(): Promise<Client> {
-  const ws = new WebSocket(srv.url.replace("http", "ws") + "/ws");
+/** A socket; `session`: the upgrade carries a session cookie the server signed for that player id (session.ts). */
+async function connect(session: string | null = null): Promise<Client> {
+  const url = srv.url.replace("http", "ws") + "/ws";
+  // Bun's WebSocket takes upgrade headers (a browser sends its cookies itself); the DOM type does not say so.
+  const BunSocket = WebSocket as unknown as new (u: string, o: { headers: Record<string, string> }) => WebSocket;
+  const ws = session === null ? new WebSocket(url) : new BunSocket(url, { headers: { cookie: `${SESSION_COOKIE}=${signSession(sessionKey(db), session, Date.now())}` } });
   const got: ServerMessage[] = [];
   const wire: WireSnapshot[] = [];
   const welcomes: number[] = [];
@@ -310,6 +315,103 @@ test(
     expect(kicked.c.got.at(-1)).toEqual({ t: "error", code: "name" });
     await peer.c.waitFor("the leave", () => peer.c.got.some((m) => m.t === "event" && m.kind === "leave" && m.id === id));
     expect(peer.c.isClosed()).toBe(false);
+    expect(srv.rooms.stats().players).toBe(1);
+  },
+  TIMEOUT,
+);
+
+/** Says hello as `body` (the hello's own player id) on a socket whose session is `session`; resolves to the welcome or the error. */
+async function helloAs(session: string | null, name: string, body: string, team = ""): Promise<{ c: Client; first: ServerMessage }> {
+  const c = await connect(session);
+  c.send(encodeHello(PROTOCOL_VERSION, name, team, body, false));
+  const first = await c.waitFor("a welcome or an error", () => c.got.find((m) => m.t === "welcome" || m.t === "error"));
+  return { c, first };
+}
+
+test(
+  "a claimed name is refused at hello unless the socket's session is one of its players, in any case (owner ruling 2026-12-02)",
+  async () => {
+    const owner = "0a".repeat(16);
+    const other = "0b".repeat(16);
+    const second = "0c".repeat(16);
+    addClaim(db, "ada", owner, "hash", new Date());
+    // Another session: refused.
+    const a = await helloAs(other, "ADA", other);
+    expect(await a.c.closed).toBe(1008);
+    expect(a.c.got).toEqual([{ t: "error", code: "claimed" }]);
+    // No session, even with the owner's id in the hello: refused. A hello can't speak for the owner.
+    const b = await helloAs(null, "Ada", owner);
+    expect(await b.c.closed).toBe(1008);
+    expect(b.first).toEqual({ t: "error", code: "claimed" });
+    // Another session saying it is the owner: refused.
+    const d = await helloAs(other, "Ada", owner);
+    expect(d.first).toEqual({ t: "error", code: "claimed" });
+    expect(srv.rooms.stats().players).toBe(0);
+    // The owner's session joins, whatever id its hello carries.
+    expect((await helloAs(owner, "Ada", other)).first.t).toBe("welcome");
+    // A browser that gave the PIN (claims.ts) joins on its very next hello: claims are read fresh.
+    allowClaimPlayer(db, "ada", second);
+    expect((await helloAs(second, "ada", second)).first.t).toBe("welcome");
+  },
+  TIMEOUT,
+);
+
+test(
+  "with a session, the hello's player id is ignored: the player is the session's (its stored team, its lives)",
+  async () => {
+    const mine = "1a".repeat(16);
+    const someoneElse = "1b".repeat(16);
+    upsertPlayer(db, mine, "Mine", "spaces", new Date());
+    upsertPlayer(db, someoneElse, "Theirs", "tabs", new Date());
+    const { first } = await helloAs(mine, "Mine", someoneElse, "tabs");
+    expect(first.t === "welcome" && first.team).toBe("spaces");
+  },
+  TIMEOUT,
+);
+
+test(
+  "when the claims can't be read, a hello fails closed (busy, which the page retries) and nobody in the arena is kicked",
+  async () => {
+    const owner = "2a".repeat(16);
+    const playing = await helloAs(null, "Linus", "2b".repeat(16));
+    expect(playing.first.t).toBe("welcome");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      db.exec("ALTER TABLE name_claims RENAME TO name_claims_gone");
+      const refused = await helloAs(owner, "Ada", owner);
+      expect(refused.first).toEqual({ t: "error", code: "busy" });
+      expect(await refused.c.closed).toBe(1008);
+      // Several sweeps pass: the player already in stays.
+      await Bun.sleep(HIDE_SWEEP_MS * 4);
+      expect(playing.c.isClosed()).toBe(false);
+      expect(errors.mock.calls.some((c) => String(c[0]).includes("reading name claims failed"))).toBe(true);
+    } finally {
+      db.exec("ALTER TABLE name_claims_gone RENAME TO name_claims");
+      errors.mockRestore();
+    }
+  },
+  TIMEOUT,
+);
+
+test(
+  "a name claimed while someone else plays under it is kicked within one sweep; the claimer plays on",
+  async () => {
+    const squatter = "0d".repeat(16);
+    const claimer = "0e".repeat(16);
+    const sq = await helloAs(null, "Grace", squatter);
+    const c = sq.c;
+    await c.waitFor("a snapshot", () => c.got.some((m) => m.t === "snapshot"));
+    const other = await helloAs(squatter, "Grace", squatter);
+    const mine = (await helloAs(claimer, "Grace", claimer)).c;
+    await mine.waitFor("a snapshot", () => mine.got.some((m) => m.t === "snapshot"));
+    const at = Date.now();
+    addClaim(db, "grace", claimer, "hash", new Date());
+    expect(await c.closed).toBe(1008);
+    expect(await other.c.closed).toBe(1008);
+    expect(Date.now() - at).toBeLessThan(1000);
+    expect(c.got.at(-1)).toEqual({ t: "error", code: "claimed" });
+    expect(other.c.got.at(-1)).toEqual({ t: "error", code: "claimed" });
+    expect(mine.isClosed()).toBe(false);
     expect(srv.rooms.stats().players).toBe(1);
   },
   TIMEOUT,

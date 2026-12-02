@@ -39,6 +39,11 @@ export function setPlayerName(name: string | null): Player {
   return save({ ...loadPlayer(), name });
 }
 
+/** The id the server's player session stands for (server/session.ts), kept from now on. */
+export function setPlayerId(id: string): Player {
+  return save({ ...loadPlayer(), id });
+}
+
 export function setPlayerTeam(team: Team): Player {
   return save({ ...loadPlayer(), team });
 }

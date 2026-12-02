@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import { TEAMS } from "../server/rules";
 import {
+  afterClaim,
+  askPin,
   BOT_NAME_MESSAGE,
+  CLAIM_FAILED_MESSAGE,
+  claimedMessage,
+  dropPin,
+  PIN_MESSAGE,
+  TOO_MANY_MESSAGE,
+  WRONG_PIN_MESSAGE,
   playingLine,
   changeName,
   nameMessage,
@@ -138,4 +146,48 @@ test("the live line: people playing now, formatted like the board; nothing at no
   expect(playingLine(1234)).toBe("1,234 playing now");
   expect(playingLine(0)).toBe("");
   expect(playingLine(null)).toBe("");
+});
+
+test("claim name: a PIN field joins the name field; Play then claims with exactly 4 digits, or says so", () => {
+  const returning = startView({ id, name: "Robo", team: SPACES }, null);
+  const view = askPin(returning);
+  expect(view).toEqual({ kind: "entry", name: "Robo", team: SPACES, message: null, pin: "claim" });
+  expect(askPin(startView({ id, name: null, team: null }, null))).toEqual({ kind: "entry", name: "", team: null, message: null, pin: "claim" });
+  expect(pressPlay(view, "Robo", "4321")).toEqual({ kind: "start", name: "Robo", team: SPACES, claim: { intent: "claim", pin: "4321" } });
+  expect(pressEnter(view, "Robo", "4321")).toEqual(pressPlay(view, "Robo", "4321"));
+  for (const pin of ["", "123", "12345", "12a4"]) expect(pressPlay(view, "Robo", pin)).toEqual({ kind: "message", text: PIN_MESSAGE });
+  // The name rules come first.
+  expect(pressPlay(view, "x", "4321")).toEqual({ kind: "message", text: "2 to 16 characters" });
+  // "no PIN" goes back to the plain field, and Play plays without claiming.
+  const plain = dropPin(view);
+  expect(plain).toEqual({ kind: "entry", name: "Robo", team: SPACES, message: null });
+  expect(pressPlay(plain, "Robo", "4321")).toEqual({ kind: "start", name: "Robo", team: SPACES });
+});
+
+test("without claim name, the start screen is as before: no PIN, no claim", () => {
+  const view = startView({ id, name: null, team: null }, null);
+  expect(view.kind === "entry" && view.pin).toBeUndefined();
+  expect(pressPlay(view, "Robo", "1234")).toEqual({ kind: "start", name: "Robo", team: null });
+});
+
+test("a name the server refused as claimed: the field keeps it, says so, and asks for its PIN to unlock it", () => {
+  const view = startView({ id, name: "Robo", team: TABS }, null, true);
+  expect(view).toEqual({ kind: "entry", name: "Robo", team: TABS, message: claimedMessage("Robo"), pin: "unlock" });
+  expect(claimedMessage("Robo")).toContain("Robo is claimed");
+  expect(pressPlay(view, "Robo", "1234")).toEqual({ kind: "start", name: "Robo", team: TABS, claim: { intent: "unlock", pin: "1234" } });
+  // Not claimed, or no stored name: the usual views.
+  expect(startView({ id, name: "Robo", team: TABS }, null, false).kind).toBe("returning");
+  expect(startView({ id, name: null, team: TABS }, null, true)).toEqual({ kind: "entry", name: "", team: TABS, message: null });
+});
+
+test("after a claim: every result plays; a taken name turns the claim into an unlock; each refusal shows one line", () => {
+  const view = askPin(startView({ id, name: "Robo", team: TABS }, null));
+  for (const ok of ["claimed", "mine", "unlocked", "free"] as const) expect(afterClaim(view, "Robo", ok)).toBe("play");
+  expect(afterClaim(view, "Robo", "taken")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: claimedMessage("Robo"), pin: "unlock" });
+  expect(afterClaim(view, "Robo", "pin")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: WRONG_PIN_MESSAGE, pin: "claim" });
+  expect(afterClaim(view, "Robo", "limit")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: TOO_MANY_MESSAGE, pin: "claim" });
+  expect(afterClaim(view, "Robo", "name")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: REFUSED, pin: "claim" });
+  expect(afterClaim(view, "Robo", "failed")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: CLAIM_FAILED_MESSAGE, pin: "claim" });
+  expect(afterClaim(view, "Robo", "bad")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: CLAIM_FAILED_MESSAGE, pin: "claim" });
+  expect(afterClaim(view, "Robo", "session")).toEqual({ kind: "entry", name: "Robo", team: TABS, message: CLAIM_FAILED_MESSAGE, pin: "claim" });
 });

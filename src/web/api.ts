@@ -1,8 +1,9 @@
 import { TEAMS, type Team } from "../server/rules";
 import { parseBoard } from "./board/data";
+import { CLAIM_ERRORS, CLAIM_PATH, CLAIM_RESULTS, SESSION_PATH, type ClaimError, type ClaimIntent, type ClaimResult } from "../shared/claim";
 
-// The API client for the life-over screen's reads (the arena saves lives on the server; nothing
-// here writes). Nothing here throws to its caller and nothing blocks play: every failure is
+// The API client for the life-over screen's reads (the arena saves lives on the server), and the
+// start screen's one write: a name claim with a PIN (claimName). Nothing here throws to its caller and nothing blocks play: every failure is
 // logged and reported as a value the screen can show.
 const TIMEOUT_MS = 5000;
 
@@ -105,6 +106,44 @@ export async function fetchPlaying(): Promise<number | "failed"> {
     console.error(`playing now failed: HTTP ${res.status}`);
   } catch (err) {
     console.error("playing now failed", err);
+  }
+  return "failed";
+}
+
+const HEX_ID = /^[0-9a-f]{32}$/;
+
+/**
+ * The page's signed player session (server/session.ts): the server sets it as an HttpOnly cookie
+ * and answers the player id it stands for. `legacy` is the id this browser kept from before
+ * sessions (player.ts), which the server adopts when it may. "failed" when it could not be reached:
+ * play goes on without a session (no name claims).
+ */
+export async function ensureSession(legacy: string): Promise<string | "failed"> {
+  try {
+    const res = await call(SESSION_PATH, { method: "POST", body: JSON.stringify({ legacy }), credentials: "same-origin" });
+    const body = (await res.json()) as { player?: unknown };
+    if (res.ok && typeof body.player === "string" && HEX_ID.test(body.player)) return body.player;
+    console.error(`player session failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("player session failed", err);
+  }
+  return "failed";
+}
+
+/**
+ * Claims a name with a PIN, or unlocks one claimed already (server/claims.ts), as the player the
+ * session cookie says: the server's result or refusal, or "failed" when it could not be reached or
+ * answered something else. The PIN is never logged.
+ */
+export async function claimName(name: string, pin: string, intent: ClaimIntent): Promise<ClaimResult | ClaimError | "failed"> {
+  try {
+    const res = await call(CLAIM_PATH, { method: "POST", body: JSON.stringify({ name, pin, intent }), credentials: "same-origin" });
+    const body = (await res.json()) as { result?: unknown; error?: unknown };
+    if (res.ok && (CLAIM_RESULTS as readonly unknown[]).includes(body.result)) return body.result as ClaimResult;
+    if (!res.ok && (CLAIM_ERRORS as readonly unknown[]).includes(body.error)) return body.error as ClaimError;
+    console.error(`name claim failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("name claim failed", err);
   }
   return "failed";
 }

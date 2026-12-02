@@ -7,7 +7,7 @@ test("rejoin waits 0.5 s, doubling to 5 s", () => {
 });
 
 test("a refused name, team or version never retries; a hello timeout does", () => {
-  expect(ERROR_CODES.filter(isFinalError)).toEqual(["version", "name", "team"]);
+  expect(ERROR_CODES.filter(isFinalError)).toEqual(["version", "name", "team", "claimed"]);
 });
 
 test("the socket follows the page's scheme and host", () => {

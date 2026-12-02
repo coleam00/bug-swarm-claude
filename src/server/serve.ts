@@ -5,7 +5,8 @@ import type { Database } from "bun:sqlite";
 import { DT, JOINS_PER_ADDRESS_PER_MINUTE, MAX_SOCKETS_PER_ADDRESS, MAX_WATCHERS_PER_ADDRESS, WAVE_S } from "../shared/arena/constants";
 import { adminTokenFrom, clientKey } from "./admin";
 import { TOP_CACHE_MS, createApp, type AppOptions } from "./app";
-import { findPlayer, hiddenKeys, teamTotals, type Team } from "./db";
+import { sessionFromCookies, sessionKey } from "./session";
+import { claimRefuses, findPlayer, hiddenKeys, teamTotals, type Team } from "./db";
 import { dataDirFrom, listenConfig } from "./listen";
 import { mountArenaRoutes } from "./arena/http";
 import { createAddressGate, createOpenGate } from "./arena/gate";
@@ -230,6 +231,32 @@ export function storedTeam(db: Database): (playerKey: string) => Team | null {
   };
 }
 
+/**
+ * The name claim's rate limit key (claims.ts): the socket's peer address, unless TRUST_PROXY_HOPS
+ * says trusted proxies append to X-Forwarded-For, then their entry (limits.ts pickClientIp). Unlike
+ * the /ws limits at 0 hops it never reads X-Real-IP, which any client that reaches the app can send.
+ */
+export function claimClientKey(header: (name: string) => string | undefined, peer: () => string, hops: number): string {
+  return hops > 0 ? pickClientIp(header, peer, hops) : peer();
+}
+
+/**
+ * Whether a name is claimed and a session's player may not use it (claims.ts), read fresh: a PIN
+ * given a moment ago lets the next hello in. A failed read is logged and answers "unknown": the
+ * hello fails closed (sockets.ts refuses it with the retried `busy`), the sweep leaves a player
+ * already in the arena alone.
+ */
+export function claimedNames(db: Database): (name: string, playerKey: string | null) => boolean | "unknown" {
+  return (name, key) => {
+    try {
+      return claimRefuses(db, name, key);
+    } catch (err) {
+      console.error("arena: reading name claims failed", err);
+      return "unknown";
+    }
+  };
+}
+
 /** The team totals for a tie in the team pick, read at most once per TOP_CACHE_MS; a failed read keeps the last (even at first). */
 export function cachedTeamTotals(db: Database, now: () => number = Date.now): () => Record<Team, number> {
   let cache: { at: number; teams: Record<Team, number> } | null = null;
@@ -253,8 +280,12 @@ export function startServer(opts: ServerOptions): RunningServer {
   const rooms = new Rooms({ buildId: opts.buildId, saveLife: lives.save, fillTo: opts.arenaFill, maxWatchers: opts.arenaWatchers, demoTo: opts.arenaDemo, startTick: opts.arenaStartTick, maxPeople: opts.maxPeople });
   // The board reads the open arenas live from the rooms.
   // The admin limit keys on the proxy headers, else the peer (read lazily: `server` is made below).
+  const hops = opts.proxyHops ?? 0;
+  const key = sessionKey(opts.db);
   const app = createApp(opts.db, {
     adminToken: opts.adminToken,
+    // The name claim's limit: the peer, or the trusted proxies' entry, never a client's header alone.
+    claimClientKey: (c) => claimClientKey((name) => c.req.header(name), () => server.requestIP(c.req.raw)?.address ?? "unknown", hops),
     clientKey: (c) => clientKey((name) => c.req.header(name), () => server.requestIP(c.req.raw)?.address),
     ...opts.appOptions,
     live: () => rooms.live(),
@@ -266,8 +297,7 @@ export function startServer(opts: ServerOptions): RunningServer {
 
   // The per-address limits (#104), off only with the load-test allowance.
   const gate = opts.allowLoad ? createOpenGate() : createAddressGate({ maxSockets: MAX_SOCKETS_PER_ADDRESS, maxWatchers: MAX_WATCHERS_PER_ADDRESS, joinsPerMinute: JOINS_PER_ADDRESS_PER_MINUTE });
-  const sockets = createArenaSockets(rooms, { liveness: opts.liveness, isHidden: hiddenNames(opts.db), teamOf: storedTeam(opts.db), teamTotals: cachedTeamTotals(opts.db), sweepMs: opts.hideSweepMs, gate, log: opts.log });
-  const hops = opts.proxyHops ?? 0;
+  const sockets = createArenaSockets(rooms, { liveness: opts.liveness, isHidden: hiddenNames(opts.db), isClaimed: claimedNames(opts.db), teamOf: storedTeam(opts.db), teamTotals: cachedTeamTotals(opts.db), sweepMs: opts.hideSweepMs, gate, log: opts.log });
   const server = Bun.serve<SocketData>({
     port: opts.port,
     hostname: opts.hostname,
@@ -279,7 +309,9 @@ export function startServer(opts: ServerOptions): RunningServer {
           () => srv.requestIP(req)?.address ?? "unknown",
           hops,
         );
-        return srv.upgrade(req, { data: newSocketData(address) }) ? undefined : new Response("websocket expected", { status: 426 });
+        // Who the socket is: the signed player session its cookie carries (session.ts), or nobody.
+        const session = sessionFromCookies(key, req.headers.get("cookie"), Date.now());
+        return srv.upgrade(req, { data: newSocketData(address, session) }) ? undefined : new Response("websocket expected", { status: 426 });
       }
       return app.fetch(req, srv);
     },

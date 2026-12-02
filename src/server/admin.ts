@@ -39,7 +39,7 @@ export function hideLine(key: string, players: number): string {
 }
 
 export function resetLine(runs: number, players: number): string {
-  return `reset: deleted ${runs} run${runs === 1 ? "" : "s"} and ${players} player${players === 1 ? "" : "s"} (hidden names kept)`;
+  return `reset: deleted ${runs} run${runs === 1 ? "" : "s"} and ${players} player${players === 1 ? "" : "s"} (name claims cleared, hidden names kept)`;
 }
 
 /** The admin token from the environment, and a startup line that says whether the routes are on (never the token). */
