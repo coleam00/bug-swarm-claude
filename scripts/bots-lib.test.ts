@@ -26,6 +26,7 @@ import {
   stepWander,
   wsUrl,
   fetchCredential,
+  isLoopbackHost,
 } from "./bots-lib";
 
 describe("parseBotsArgs", () => {
@@ -34,18 +35,18 @@ describe("parseBotsArgs", () => {
   });
 
   test("takes both flag forms and skips a bare --", () => {
-    expect(parseBotsArgs(["--", "--url=https://x.test", "--count", "5", "--seconds=10", "--policy", "wander"])).toEqual({
-      url: "https://x.test",
+    expect(parseBotsArgs(["--", "--url=https://localhost:8443", "--count", "5", "--seconds=10", "--policy", "wander"])).toEqual({
+      url: "https://localhost:8443",
       count: 5,
       seconds: 10,
       policy: "wander",
       watchers: 0,
     });
-    expect(parseBotsArgs(["--url", "http://x", "--policy=mover"]).policy).toBe("mover");
+    expect(parseBotsArgs(["--url", "http://127.0.0.1", "--policy=mover"]).policy).toBe("mover");
   });
 
   test("refuses a missing url, unknown flags and anything but positive whole numbers", () => {
-    for (const argv of [[], ["--count", "3"], ["--url", "ftp://x"], ["--url", "nope"], ["--url", "http://x", "--count", "0"], ["--url", "http://x", "--seconds", "1.5"], ["--url", "http://x", "--count", "-2"], ["--url", "http://x", "--policy", "sniper"], ["--url", "http://x", "--policy", "idle"], ["--url"]]) {
+    for (const argv of [[], ["--count", "3"], ["--url", "ftp://x"], ["--url", "nope"], ["--url", "http://127.0.0.1", "--count", "0"], ["--url", "http://127.0.0.1", "--seconds", "1.5"], ["--url", "http://127.0.0.1", "--count", "-2"], ["--url", "http://127.0.0.1", "--policy", "sniper"], ["--url", "http://127.0.0.1", "--policy", "idle"], ["--url"]]) {
       expect(() => parseBotsArgs(argv)).toThrow();
     }
   });
@@ -195,10 +196,10 @@ test("a policy bot sees a beetle's shell facing from its row's tail, and no faci
 });
 
 test("--watchers opens watch sockets; --count 0 is allowed only with watchers (an empty server's demo arena)", () => {
-  expect(parseBotsArgs(["--url", "http://x", "--count", "0", "--watchers", "10"])).toMatchObject({ count: 0, watchers: 10 });
-  expect(parseBotsArgs(["--url", "http://x", "--watchers=3"])).toMatchObject({ count: 18, watchers: 3 });
-  expect(() => parseBotsArgs(["--url", "http://x", "--count", "0"])).toThrow();
-  expect(() => parseBotsArgs(["--url", "http://x", "--watchers", "-1"])).toThrow();
+  expect(parseBotsArgs(["--url", "http://127.0.0.1", "--count", "0", "--watchers", "10"])).toMatchObject({ count: 0, watchers: 10 });
+  expect(parseBotsArgs(["--url", "http://127.0.0.1", "--watchers=3"])).toMatchObject({ count: 18, watchers: 3 });
+  expect(() => parseBotsArgs(["--url", "http://127.0.0.1", "--count", "0"])).toThrow();
+  expect(() => parseBotsArgs(["--url", "http://127.0.0.1", "--watchers", "-1"])).toThrow();
 });
 
 test("the summary gives each watcher's second-half KB/s, mean, p95 and max, and a budget line for them (#119)", () => {
@@ -315,10 +316,22 @@ test("fetchCredential asks the server for a new player and returns its credentia
   const reply = (status: number, body: unknown) =>
     (async (url: string, init?: RequestInit) => {
       asked = [url, init?.method];
+      expect(init?.redirect).toBe("error");
       return new Response(JSON.stringify(body), { status });
     }) as unknown as typeof fetch;
   expect(await fetchCredential("http://127.0.0.1:3000/", reply(200, { player: "ab".repeat(16), credential: cred }))).toBe(cred);
   expect(asked).toEqual(["http://127.0.0.1:3000/api/session", "POST"]);
-  await expect(fetchCredential("http://x", reply(200, { credential: "made-up" }))).rejects.toThrow("/api/session");
-  await expect(fetchCredential("http://x", reply(500, {}))).rejects.toThrow("HTTP 500");
+  await expect(fetchCredential("http://127.0.0.1", reply(200, { credential: "made-up" }))).rejects.toThrow("/api/session");
+  await expect(fetchCredential("http://127.0.0.1", reply(500, {}))).rejects.toThrow("HTTP 500");
+});
+
+test("--url reaches this machine only: loopback addresses and localhost, never another host", () => {
+  for (const ok of ["http://127.0.0.1:3000", "http://127.9.8.7", "http://localhost:3918", "http://LOCALHOST", "http://[::1]:3000", "https://localhost"]) {
+    expect(() => parseBotsArgs(["--url", ok])).not.toThrow();
+  }
+  for (const bad of ["http://10.0.0.5:3000", "http://169.254.169.254", "https://bugs.up.railway.app", "http://127.0.0.1.evil.test", "http://0.0.0.0:3000", "http://[::ffff:10.0.0.1]"]) {
+    expect(() => parseBotsArgs(["--url", bad])).toThrow("this machine");
+  }
+  expect(isLoopbackHost("127.0.0.1")).toBe(true);
+  expect(isLoopbackHost("128.0.0.1")).toBe(false);
 });

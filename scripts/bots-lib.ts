@@ -55,6 +55,9 @@ export function parseBotsArgs(argv: string[]): BotsArgs {
     throw new Error(`--url "${seen.url}" is not a URL`);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("--url must be http or https");
+  // Bots play against a scratch server on this machine (BUG_SWARM_ALLOW_LOAD=1 is never set on
+  // Railway), so the script reaches loopback only: never another host on the network.
+  if (!isLoopbackHost(url.hostname)) throw new Error(`--url must be this machine (127.x.x.x, localhost or [::1]), not "${url.hostname}"`);
   const policy = seen.policy ?? DEFAULT_BOT_POLICY;
   if (!(BOT_POLICIES as readonly string[]).includes(policy)) throw new Error(`--policy must be one of ${BOT_POLICIES.join(", ")}`);
   const out: BotsArgs = { url: url.href.replace(/\/+$/, ""), count: 0, seconds: 0, policy: policy as BotPolicy, watchers: 0 };
@@ -67,6 +70,12 @@ export function parseBotsArgs(argv: string[]): BotsArgs {
   }
   if (out.count === 0 && out.watchers === 0) throw new Error("--count must be at least 1 without --watchers");
   return out;
+}
+
+/** Whether a URL's hostname is this machine: 127.0.0.0/8, localhost or ::1. */
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h === "[::1]" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 }
 
 /** The arena's WebSocket for a base URL: ws(s)://host/ws. */
@@ -133,7 +142,8 @@ export function stepWander(w: Wander, rng: Rng, x: number, y: number, out: { mx:
  * one: a bot can't make up its own id (v16), so each bot is a player the server minted.
  */
 export async function fetchCredential(base: string, get: typeof fetch = fetch): Promise<string> {
-  const res = await get(`${base.replace(/\/$/, "")}/api/session`, { method: "POST", signal: AbortSignal.timeout(5000) });
+  // A redirect is an error: the request never leaves the --url the operator gave (loopback, parseBotsArgs).
+  const res = await get(`${base.replace(/\/$/, "")}/api/session`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000) });
   const body = (await res.json()) as { credential?: unknown };
   if (!res.ok || typeof body.credential !== "string" || !CREDENTIAL.test(body.credential)) throw new Error(`POST /api/session: HTTP ${res.status}`);
   return body.credential;

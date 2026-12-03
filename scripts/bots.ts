@@ -234,7 +234,8 @@ const seconds = (performance.now() - started) / 1000;
 
 let tick: ArenaStats["tick"] | null = null;
 try {
-  const res = await fetch(`${args.url}/api/arena/stats`, { signal: AbortSignal.timeout(5000) });
+  // No redirects: the request stays on the loopback --url (parseBotsArgs).
+  const res = await fetch(`${args.url}/api/arena/stats`, { redirect: "error", signal: AbortSignal.timeout(5000) });
   if (res.ok) {
     const stats = (await res.json()) as ArenaStats;
     tick = stats.tick;
