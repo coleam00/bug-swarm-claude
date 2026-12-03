@@ -114,13 +114,12 @@ const HEX_ID = /^[0-9a-f]{32}$/;
 
 /**
  * The page's signed player session (server/session.ts): the server sets it as an HttpOnly cookie
- * and answers the player id it stands for. `legacy` is the id this browser kept from before
- * sessions (player.ts), which the server adopts when it may. "failed" when it could not be reached:
+ * and answers the player id it stands for (the cookie's, or a new one). "failed" when it could not be reached:
  * play goes on without a session (no name claims).
  */
-export async function ensureSession(legacy: string): Promise<string | "failed"> {
+export async function ensureSession(): Promise<string | "failed"> {
   try {
-    const res = await call(SESSION_PATH, { method: "POST", body: JSON.stringify({ legacy }), credentials: "same-origin" });
+    const res = await call(SESSION_PATH, { method: "POST", credentials: "same-origin" });
     const body = (await res.json()) as { player?: unknown };
     if (res.ok && typeof body.player === "string" && HEX_ID.test(body.player)) return body.player;
     console.error(`player session failed: HTTP ${res.status}`);

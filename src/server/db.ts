@@ -384,11 +384,6 @@ export function addClaim(db: Database, key: string, playerId: string, pinHash: s
   })();
 }
 
-/** True when some name claim allows this player id (so only its session may stand for it). */
-export function isClaimPlayer(db: Database, playerId: string): boolean {
-  return db.query("SELECT 1 FROM name_claim_players WHERE player_id = ? LIMIT 1").get(playerId) !== null;
-}
-
 /** Lets one more player id play under a claimed name (it gave the right PIN). */
 export function allowClaimPlayer(db: Database, key: string, playerId: string): void {
   db.query("INSERT OR IGNORE INTO name_claim_players (name_key, player_id) VALUES (?, ?)").run(key, playerId);

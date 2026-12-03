@@ -60,7 +60,7 @@ const updateReload = takeUpdateReload();
  * reads who the player is from it (name claims). The id it stands for replaces the stored one.
  * Never rejects: without a session play goes on, with no name claims.
  */
-const session: Promise<void> = ensureSession(loadPlayer().id).then((id) => {
+const session: Promise<void> = ensureSession().then((id) => {
   if (id !== "failed" && id !== loadPlayer().id) setPlayerId(id);
 });
 

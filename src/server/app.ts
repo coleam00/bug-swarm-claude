@@ -60,7 +60,7 @@ export function createApp(db: Database, opts: AppOptions = {}): Hono {
   mountAdminRoutes(app, db, { token: opts.adminToken ?? null, now, clientKey: keyOf });
   // The signed player session, and the name claim it authorizes (owner ruling 2026-12-02).
   const key = sessionKey(db);
-  mountSessionRoutes(app, db, key, now);
+  mountSessionRoutes(app, key, now);
   mountClaimRoutes(app, db, { now, clientKey: opts.claimClientKey ?? keyOf, sessionKey: key });
 
   // One ranking a second feeds the top 10, the board and every player's rank, so they agree.

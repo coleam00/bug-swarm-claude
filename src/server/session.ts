@@ -9,21 +9,18 @@
 // `bun run reset` keeps the key (it deletes players, not the server's own data).
 //
 // POST /api/session: a request with a valid session cookie gets the same player back (and the
-// cookie again, refreshed). Without one, the page may offer the id it kept from before sessions
-// (`{ legacy }`, player.ts) so a returning player keeps their best and team: it is adopted only when
-// no name claim allows it, since every claim's ids came through a session and must keep needing
-// one. Anything else gets a new random id. The answer is `{ player }`.
+// cookie again, refreshed). Without one it gets a new random id: an id a request offers is never
+// adopted, since nothing proves it is the sender's. (So a browser from before sessions starts a
+// new player once; `bun run reset` clears players before the stream anyway.) The answer is `{ player }`.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { Context, Hono } from "hono";
-import { isClaimPlayer } from "./db";
 import { SESSION_PATH } from "../shared/claim";
 
 export const SESSION_COOKIE = "bs_session";
 export { SESSION_PATH };
 /** A browser keeps its session this long, s (400 days, the most browsers allow). */
 export const SESSION_MAX_AGE_S = 400 * 24 * 60 * 60;
-const PLAYER_ID = /^[0-9a-f]{32}$/;
 const KEY_NAME = "session_hmac";
 const VERSION = "v1";
 const PURPOSE = "player-session";
@@ -79,18 +76,10 @@ function newPlayerId(): string {
 }
 
 /** Mounts POST /api/session. Call before servePages, whose fallback would answer the game page. */
-export function mountSessionRoutes(app: Hono, db: Database, key: Buffer, now: () => number): void {
-  app.post(SESSION_PATH, async (c) => {
-    let player = requestSession(key, c, now());
-    if (player === null) {
-      let legacy: unknown = null;
-      try {
-        legacy = ((await c.req.json()) as { legacy?: unknown } | null)?.legacy ?? null;
-      } catch {
-        legacy = null;
-      }
-      player = typeof legacy === "string" && PLAYER_ID.test(legacy) && !isClaimPlayer(db, legacy) ? legacy : newPlayerId();
-    }
+export function mountSessionRoutes(app: Hono, key: Buffer, now: () => number): void {
+  app.post(SESSION_PATH, (c) => {
+    // Only a session the server signed says who this is; a body is never read.
+    const player = requestSession(key, c, now()) ?? newPlayerId();
     // Secure on https (Railway's edge says so in X-Forwarded-Proto); plain http is local play.
     const https = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
     const attrs = [`Path=/`, `Max-Age=${SESSION_MAX_AGE_S}`, "HttpOnly", "SameSite=Strict", ...(https ? ["Secure"] : [])];

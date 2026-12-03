@@ -96,16 +96,15 @@ test("a browser with a session keeps its player, whatever id the body offers; an
   expect((await session({}, expired)).player).not.toBe("c".repeat(32));
 });
 
-test("a returning player's id from before sessions is adopted, so they keep their best and team", async () => {
-  expect((await session({ legacy: A })).player).toBe(A);
-  expect((await session({ legacy: "not-an-id" })).player).not.toBe("not-an-id");
-});
-
-test("an id a name claim allows is never adopted from a body: only its own session stands for it", async () => {
+test("an id a request offers is never adopted: without a signed session the player is a new one", async () => {
+  // Any id, whether or not a claim allows it, and in any field a page from before this change sent.
   addClaim(db, "ada", A, "hash", new Date());
-  const r = await session({ legacy: A });
-  expect(r.player).not.toBe(A);
-  expect(r.player).toMatch(HEX);
+  for (const body of [{ legacy: A }, { player: A }, { legacy: "b".repeat(32) }]) {
+    const r = await session(body);
+    expect(r.player).toMatch(HEX);
+    expect(r.player).not.toBe(A);
+    expect(r.player).not.toBe("b".repeat(32));
+  }
 });
 
 test("the claim limit's address: the peer, never a client's header; the trusted proxies' entry with TRUST_PROXY_HOPS", () => {
