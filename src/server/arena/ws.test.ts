@@ -332,11 +332,37 @@ test(
     expect(hatter.roster.find((r) => r.id === hatter.you)).toMatchObject({ name: "Hatter", hat: 1 });
     expect(hatter.roster.find((r) => r.id === plain.welcome.you)!.hat).toBeUndefined();
     await plain.c.waitFor("the hatter's join", () => plain.c.got.some((m) => m.t === "event" && m.kind === "join" && m.hat === 1 && m.id === hatter.you));
-    // Plain buys one now: everyone in the arena is told, and a later joiner sees it in the roster.
-    srv.rooms.hatOn(`${(nextPlayer - 1).toString(16).padStart(32, "0")}`);
+    // Plain earns 50 coins and buys one now through the real route, by their credential: everyone
+    // in the arena is told at once, and a later joiner sees it in the roster.
+    const plainId = (nextPlayer - 1).toString(16).padStart(32, "0");
+    db.query("INSERT INTO events (type, at, run_id, player_id, score, squashes, team) VALUES ('run_ended', ?, 'r-plain', ?, 500, 50, 'tabs')").run(new Date().toISOString(), plainId);
+    const res = await fetch(`http://127.0.0.1:${srv.server.port}/api/me/unlock`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${cred(plainId)}`, "content-type": "application/json" },
+      body: JSON.stringify({ item: "hat" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ coins: 0, unlocks: ["hat"] });
     await plain.c.waitFor("the hat event", () => plain.c.got.some((m) => m.t === "event" && m.kind === "hat" && m.id === plain.welcome.you));
     const late = await enter("Late");
     expect(late.welcome.roster.find((r) => r.id === plain.welcome.you)).toMatchObject({ hat: 1 });
+  },
+  TIMEOUT,
+);
+
+test(
+  "a page from before v16 (a bare id in its hello) is told version, so it reloads, not left to time out; a v16 bare id is refused with session",
+  async () => {
+    const id = "0123456789abcdef0123456789abcdef";
+    const old = await connect();
+    old.send(JSON.stringify({ t: "hello", v: 15, name: "Oldpage", team: "tabs", player: id, touch: false, build: "" }));
+    expect(await old.closed).toBe(1008);
+    expect(old.got).toEqual([{ t: "error", code: "version" }]);
+    const bare = await connect();
+    bare.send(encodeHello(PROTOCOL_VERSION, "Bare", "tabs", id, false));
+    expect(await bare.closed).toBe(1008);
+    expect(bare.got).toEqual([{ t: "error", code: "session" }]);
+    expect(srv.rooms.stats().players).toBe(0);
   },
   TIMEOUT,
 );

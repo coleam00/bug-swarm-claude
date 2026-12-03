@@ -270,12 +270,13 @@ export function startServer(opts: ServerOptions): RunningServer {
   const sessions = sessionsFor(opts.db);
   const app = createApp(opts.db, {
     adminToken: opts.adminToken,
+    clientKey: (c) => clientKey((name) => c.req.header(name), () => server.requestIP(c.req.raw)?.address),
+    ...opts.appOptions,
+    // After the spread: the app and the sockets always share one key, and unlocks always reach the rooms.
     sessions,
     onUnlock: (playerKey, item) => {
       if (item === HAT) rooms.hatOn(playerKey);
     },
-    clientKey: (c) => clientKey((name) => c.req.header(name), () => server.requestIP(c.req.raw)?.address),
-    ...opts.appOptions,
     live: () => rooms.live(),
   });
   // Before servePages: its catch-all answers every path it reaches.

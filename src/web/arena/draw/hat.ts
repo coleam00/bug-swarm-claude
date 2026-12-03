@@ -28,17 +28,20 @@ export function hatShape(x: number, y: number): HatShape {
   };
 }
 
-/** Draws the hat over a robot at (x, y): two filled rounded rects and a band, no allocation beyond the shape. */
+/**
+ * Draws the hat over a robot at (x, y): the same geometry as hatShape (tested there), computed
+ * inline so the frame loop allocates nothing.
+ */
 export function drawHat(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-  const { brim, crown, band } = hatShape(x, y);
+  const brimTop = y - HAT_SEAT - BRIM_H;
   ctx.fillStyle = HAT_COLOUR;
   ctx.strokeStyle = HAT_RIM;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(crown.x, crown.y, crown.w, crown.h, 1.5);
-  ctx.roundRect(brim.x, brim.y, brim.w, brim.h, BRIM_H / 2);
+  ctx.roundRect(x - CROWN_W / 2, brimTop - CROWN_H, CROWN_W, CROWN_H, 1.5);
+  ctx.roundRect(x - BRIM_W / 2, brimTop, BRIM_W, BRIM_H, BRIM_H / 2);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = BAND_COLOUR;
-  ctx.fillRect(band.x, band.y, band.w, band.h);
+  ctx.fillRect(x - CROWN_W / 2, brimTop - BAND_H, CROWN_W, BAND_H);
 }

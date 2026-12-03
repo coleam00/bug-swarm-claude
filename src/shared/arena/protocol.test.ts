@@ -129,8 +129,9 @@ describe("parseClientMessage", () => {
     expect(parseClientMessage(s({ ...hello, name: "a".repeat(64) }))).not.toBeNull();
     expect(parseClientMessage(s({ ...hello, player: "nope" }))).toBeNull();
     expect(parseClientMessage(s({ ...hello, player: PLAYER.toUpperCase() }))).toBeNull();
-    // A bare id (before v16) or a signature of the wrong length is no credential.
-    expect(parseClientMessage(s({ ...hello, player: PLAYER.split(".")[0] }))).toBeNull();
+    // A bare id (a page from before v16) still parses, so the server can answer its version; the
+    // server never joins it (ws.test.ts). A signature of the wrong length or alphabet does not.
+    expect(parseClientMessage(s({ ...hello, player: PLAYER.split(".")[0] }))).toEqual({ ...hello, player: PLAYER.split(".")[0] } as never);
     expect(parseClientMessage(s({ ...hello, player: `${PLAYER}A` }))).toBeNull();
     expect(parseClientMessage(s({ ...hello, player: PLAYER.replace("_", "=") }))).toBeNull();
   });

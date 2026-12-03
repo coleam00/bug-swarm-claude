@@ -55,6 +55,13 @@ export const MAX_SEQ = 2 ** 31 - 1;
  * HMAC-SHA256 of it (server/session.ts). The shape is checked here; only the server can check the signature.
  */
 export const CREDENTIAL = /^[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/;
+/**
+ * What a hello's `player` may look like to parse: a credential, or the bare 32-hex id pages from
+ * before v16 send. A bare id must still parse, so the server's version check tells an old page
+ * `version` (it reloads) instead of dropping its hello into a timeout it retries forever; it
+ * never joins as that id: Sessions.verify refuses anything but a signed credential (`session`).
+ */
+const HELLO_PLAYER = /^[0-9a-f]{32}(\.[A-Za-z0-9_-]{43})?$/;
 
 export type Hello = {
   t: typeof HELLO;
@@ -403,7 +410,7 @@ export function parseClientMessage(raw: string | ArrayBuffer | Uint8Array): Clie
     if (!Number.isInteger(v)) return null;
     if (typeof name !== "string" || name.length > HELLO_NAME_MAX) return null;
     if (typeof team !== "string" || team.length > HELLO_NAME_MAX) return null;
-    if (typeof player !== "string" || !CREDENTIAL.test(player)) return null;
+    if (typeof player !== "string" || !HELLO_PLAYER.test(player)) return null;
     if (typeof touch !== "boolean") return null;
     if (typeof build !== "string" || build.length > HELLO_NAME_MAX) return null;
     return { t: HELLO, v: v as number, name, team, player, touch, build };
