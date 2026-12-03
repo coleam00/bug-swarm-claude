@@ -5,7 +5,8 @@ import type { Database } from "bun:sqlite";
 import { DT, JOINS_PER_ADDRESS_PER_MINUTE, MAX_SOCKETS_PER_ADDRESS, MAX_WATCHERS_PER_ADDRESS, WAVE_S } from "../shared/arena/constants";
 import { adminTokenFrom, clientKey } from "./admin";
 import { TOP_CACHE_MS, createApp, type AppOptions } from "./app";
-import { findPlayer, hiddenKeys, teamTotals, type Team } from "./db";
+import { HAT, findPlayer, hiddenKeys, playerWallet, teamTotals, type Team } from "./db";
+import { sessionsFor } from "./session";
 import { dataDirFrom, listenConfig } from "./listen";
 import { mountArenaRoutes } from "./arena/http";
 import { createAddressGate, createOpenGate } from "./arena/gate";
@@ -230,6 +231,18 @@ export function storedTeam(db: Database): (playerKey: string) => Team | null {
   };
 }
 
+/** Whether a player unlocked the hat, read per hello; a failed read is logged and wears none. */
+export function storedHat(db: Database): (playerKey: string) => boolean {
+  return (key) => {
+    try {
+      return playerWallet(db, key).unlocks.includes(HAT);
+    } catch (err) {
+      console.error("arena: reading a player's hat failed", err);
+      return false;
+    }
+  };
+}
+
 /** The team totals for a tie in the team pick, read at most once per TOP_CACHE_MS; a failed read keeps the last (even at first). */
 export function cachedTeamTotals(db: Database, now: () => number = Date.now): () => Record<Team, number> {
   let cache: { at: number; teams: Record<Team, number> } | null = null;
@@ -253,8 +266,14 @@ export function startServer(opts: ServerOptions): RunningServer {
   const rooms = new Rooms({ buildId: opts.buildId, saveLife: lives.save, fillTo: opts.arenaFill, maxWatchers: opts.arenaWatchers, demoTo: opts.arenaDemo, startTick: opts.arenaStartTick, maxPeople: opts.maxPeople });
   // The board reads the open arenas live from the rooms.
   // The admin limit keys on the proxy headers, else the peer (read lazily: `server` is made below).
+  // One signing key for the hellos and the coin routes (session.ts).
+  const sessions = sessionsFor(opts.db);
   const app = createApp(opts.db, {
     adminToken: opts.adminToken,
+    sessions,
+    onUnlock: (playerKey, item) => {
+      if (item === HAT) rooms.hatOn(playerKey);
+    },
     clientKey: (c) => clientKey((name) => c.req.header(name), () => server.requestIP(c.req.raw)?.address),
     ...opts.appOptions,
     live: () => rooms.live(),
@@ -266,7 +285,7 @@ export function startServer(opts: ServerOptions): RunningServer {
 
   // The per-address limits (#104), off only with the load-test allowance.
   const gate = opts.allowLoad ? createOpenGate() : createAddressGate({ maxSockets: MAX_SOCKETS_PER_ADDRESS, maxWatchers: MAX_WATCHERS_PER_ADDRESS, joinsPerMinute: JOINS_PER_ADDRESS_PER_MINUTE });
-  const sockets = createArenaSockets(rooms, { liveness: opts.liveness, isHidden: hiddenNames(opts.db), teamOf: storedTeam(opts.db), teamTotals: cachedTeamTotals(opts.db), sweepMs: opts.hideSweepMs, gate, log: opts.log });
+  const sockets = createArenaSockets(rooms, { verify: sessions.verify, hatOf: storedHat(opts.db), liveness: opts.liveness, isHidden: hiddenNames(opts.db), teamOf: storedTeam(opts.db), teamTotals: cachedTeamTotals(opts.db), sweepMs: opts.hideSweepMs, gate, log: opts.log });
   const hops = opts.proxyHops ?? 0;
   const server = Bun.serve<SocketData>({
     port: opts.port,

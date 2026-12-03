@@ -21,13 +21,14 @@ export const [WELCOME, SNAPSHOT, EVENT, ERROR] = SERVER_TYPES;
  * #85: `id` the top damage dealer, 0 for none, and `paid` each rewarded player's id and points) and
  * a golden bug killed (v13, #122: `id` the killer, for the banner every page in the arena shows) and
  * a grenade thrown (v14, #130: `id` the thrower and `gr` its flight, so every page draws the same
- * flight, blink ring and blast from the GRENADE_* numbers).
+ * flight, blink ring and blast from the GRENADE_* numbers) and a hat unlocked (v16: `id` the player
+ * who just bought one with bug coins; everyone draws it from then on).
  * Hits, kills and shots travel in snapshots, and so do who is down now (`d`), the pickups on the
  * floor (`f`) and the hive queen's marker or health (`q`), for a late joiner.
  */
-export const EVENT_KINDS = ["join", "leave", "over", "down", "revive", "pickup", "block", "queen", "golden", "grenade"] as const;
+export const EVENT_KINDS = ["join", "leave", "over", "down", "revive", "pickup", "block", "queen", "golden", "grenade", "hat"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
-export const [JOIN, LEAVE, OVER, DOWN, REVIVE, PICKUP, BLOCK, QUEEN, GOLDEN, GRENADE] = EVENT_KINDS;
+export const [JOIN, LEAVE, OVER, DOWN, REVIVE, PICKUP, BLOCK, QUEEN, GOLDEN, GRENADE, HAT_ON] = EVENT_KINDS;
 
 /**
  * Why the server closed the socket: a refused hello (version, name, team, no hello in time, or a
@@ -38,16 +39,22 @@ export const [JOIN, LEAVE, OVER, DOWN, REVIVE, PICKUP, BLOCK, QUEEN, GOLDEN, GRE
  * JOINS_PER_ADDRESS_PER_MINUTE) or a hello refused because MAX_PEOPLE are playing (busy). The
  * socket closes after each. limit and busy (#104) came without a protocol version bump: a page
  * from before them passes an unknown code through, the close follows, and it rejoins with backoff.
+ * session (v16): the hello's player credential is not one this server signed (a reset key, or a
+ * forged one): the page drops it, asks POST /api/session for a new one and rejoins.
  */
-export const ERROR_CODES = ["version", "name", "team", "hello", "restarting", "build", "full", "limit", "busy"] as const;
+export const ERROR_CODES = ["version", "name", "team", "hello", "restarting", "build", "full", "limit", "busy", "session"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
-export const [ERROR_VERSION, ERROR_NAME, ERROR_TEAM, ERROR_HELLO, ERROR_RESTARTING, ERROR_BUILD, ERROR_FULL, ERROR_LIMIT, ERROR_BUSY] = ERROR_CODES;
+export const [ERROR_VERSION, ERROR_NAME, ERROR_TEAM, ERROR_HELLO, ERROR_RESTARTING, ERROR_BUILD, ERROR_FULL, ERROR_LIMIT, ERROR_BUSY, ERROR_SESSION] = ERROR_CODES;
 
 /** The longest name a hello may carry before the server's name rules (rules.ts) even look at it. */
 export const HELLO_NAME_MAX = 64;
 /** The largest input sequence number. */
 export const MAX_SEQ = 2 ** 31 - 1;
-const PLAYER_ID = /^[0-9a-f]{32}$/;
+/**
+ * A player credential (v16): the server-minted 32-hex player id, a dot, and the server's base64url
+ * HMAC-SHA256 of it (server/session.ts). The shape is checked here; only the server can check the signature.
+ */
+export const CREDENTIAL = /^[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/;
 
 export type Hello = {
   t: typeof HELLO;
@@ -60,7 +67,11 @@ export type Hello = {
    * refused with `team`.
    */
   team: string;
-  /** The browser's 32-hex player id (player.ts). Never sent to other players. */
+  /**
+   * The player's credential (v16; before, the bare id the browser made up): the server joins the
+   * id it signed, never one the page names, and refuses anything else with `session`. Never sent
+   * to other players.
+   */
   player: string;
   touch: boolean;
   /**
@@ -99,7 +110,8 @@ export type Visibility = { t: typeof VISIBILITY; hidden: boolean };
 
 export type ClientMessage = Hello | InputMessage | Watch | Visibility;
 
-export type RosterEntry = { id: number; name: string; team: string };
+/** `hat` (v16): 1 when the player unlocked the hat with bug coins; absent otherwise (bots never have one). */
+export type RosterEntry = { id: number; name: string; team: string; hat?: 1 };
 
 export type Welcome = {
   t: typeof WELCOME;
@@ -312,6 +324,8 @@ export type ArenaEvent = {
   id: number;
   name?: string;
   team?: string;
+  /** With "join" (v16): 1 when the player wears the hat. */
+  hat?: 1;
   /** With "revive": the reviver. */
   by?: number;
   /** With "revive": the points it scored. */
@@ -389,7 +403,7 @@ export function parseClientMessage(raw: string | ArrayBuffer | Uint8Array): Clie
     if (!Number.isInteger(v)) return null;
     if (typeof name !== "string" || name.length > HELLO_NAME_MAX) return null;
     if (typeof team !== "string" || team.length > HELLO_NAME_MAX) return null;
-    if (typeof player !== "string" || !PLAYER_ID.test(player)) return null;
+    if (typeof player !== "string" || !CREDENTIAL.test(player)) return null;
     if (typeof touch !== "boolean") return null;
     if (typeof build !== "string" || build.length > HELLO_NAME_MAX) return null;
     return { t: HELLO, v: v as number, name, team, player, touch, build };

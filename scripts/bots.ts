@@ -47,7 +47,7 @@ import {
   secondHalfKbps,
   parseBotsArgs,
   refusalHint,
-  randomPlayerId,
+  fetchCredential,
   stepWander,
   wsUrl,
   type BotBytes,
@@ -100,7 +100,7 @@ function refusalHintOnce(code: ErrorCode): void {
   console.error(hint);
 }
 
-function open(i: number): void {
+function open(i: number, credential: string): void {
   const ws = new WebSocket(url);
   let resolveClosed: () => void = () => {};
   const bot: Bot = {
@@ -122,7 +122,7 @@ function open(i: number): void {
   let opened = false;
   ws.addEventListener("open", () => {
     opened = true;
-    ws.send(encodeHello(PROTOCOL_VERSION, botName(i), botTeam(i), randomPlayerId(), false));
+    ws.send(encodeHello(PROTOCOL_VERSION, botName(i), botTeam(i), credential, false));
   });
   ws.addEventListener("message", (e) => {
     tally.messages++;
@@ -200,7 +200,15 @@ function openWatcher(): void {
 }
 
 for (let i = 1; i <= args.count; i++) {
-  open(i);
+  // Each bot is a player the server minted (POST /api/session, v16), never an id it made up.
+  let credential: string;
+  try {
+    credential = await fetchCredential(args.url);
+  } catch (err) {
+    tally.errors.push(`session: ${err instanceof Error ? err.message : String(err)}`);
+    continue;
+  }
+  open(i, credential);
   await Bun.sleep(JOIN_GAP_MS);
 }
 for (let i = 0; i < args.watchers; i++) {

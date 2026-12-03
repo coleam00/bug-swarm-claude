@@ -43,6 +43,7 @@ import {
   EVENT,
   GOLDEN,
   JOIN,
+  HAT_ON,
   LEAVE,
   OVER,
   PICKUP,
@@ -109,6 +110,7 @@ import {
   type BugSpan,
 } from "./interp";
 import { markUpdateReload } from "../player";
+import { ensureCredential, renewCredential } from "../session";
 import { connectArena, watchArena, type Connection, type PlayHandlers, type WatchConnection } from "./net";
 import { createPredictor, decayCorrection, predictLocal, predictedAt, reconcile, resetPredictor } from "./predict";
 import { createBanner, goldenBannerText, showBanner, updateBanner } from "./queenhud";
@@ -132,10 +134,11 @@ const BLOCK_WHITE = 3;
 const LABEL_ABOVE = 46;
 
 /**
- * Who joins: the local player's id, name and stored team (player.ts), or null for none: the
- * server picks one and the welcome says which (#131, ArenaEvents.team).
+ * Who joins: the local player's name and stored team (player.ts), or null for none: the server
+ * picks one and the welcome says which (#131, ArenaEvents.team). Who they are comes from their
+ * credential (session.ts), read when each hello goes.
  */
-export type ArenaPlayer = { id: string; name: string; team: Team | null };
+export type ArenaPlayer = { name: string; team: Team | null };
 
 /** A life that ended, as the server scored it. */
 export type LifeSummary = { score: number; kills: number; seconds: number };
@@ -294,7 +297,7 @@ function runArena(canvas: HTMLCanvasElement, mode: Mode) {
   let snapNext = true;
   const drift = createDrift();
 
-  const robotFor = (id: number, n: string, t: Team): Robot => {
+  const robotFor = (id: number, n: string, t: Team, hat = false): Robot => {
     let r = roster.get(id);
     if (!r) {
       r = {
@@ -318,9 +321,11 @@ function runArena(canvas: HTMLCanvasElement, mode: Mode) {
         bot: false,
         tag: { x: 0, w: 0 },
         fx: 0,
+        hat: false,
       };
       roster.set(id, r);
     }
+    r.hat = hat;
     if (r.name !== n) r.tag.w = 0;
     r.bot = isBot(n);
     r.name = n;
@@ -383,7 +388,7 @@ function runArena(canvas: HTMLCanvasElement, mode: Mode) {
       goldenG = noGolden;
       banner.left = 0;
       goldBanner.left = 0;
-      for (const e of m.roster) if (isTeam(e.team)) robotFor(e.id, e.name, e.team);
+      for (const e of m.roster) if (isTeam(e.team)) robotFor(e.id, e.name, e.team, e.hat === 1);
       people = countPeople(roster.values());
       // A new socket or arena counts you as shown until told otherwise.
       if (you !== null && document.hidden) conn.send(encodeVisibility(true));
@@ -428,8 +433,12 @@ function runArena(canvas: HTMLCanvasElement, mode: Mode) {
       }
     } else if (m.t === EVENT) {
       if (m.kind === JOIN && typeof m.name === "string" && isTeam(m.team)) {
-        robotFor(m.id, m.name, m.team);
+        robotFor(m.id, m.name, m.team, m.hat === 1);
         people = countPeople(roster.values());
+      } else if (m.kind === HAT_ON) {
+        // Someone just bought the hat with bug coins: it goes on now, for everyone.
+        const r = roster.get(m.id);
+        if (r) r.hat = true;
       } else if (m.kind === LEAVE) {
         roster.delete(m.id);
         people = countPeople(roster.values());
@@ -493,7 +502,13 @@ function runArena(canvas: HTMLCanvasElement, mode: Mode) {
     });
   } else {
     const { player, on, adopt } = mode;
-    const hello = { name: player.name, team: player.team ?? "", player: player.id, touch: () => controls.touched || coarsePointer() };
+    const hello = {
+      name: player.name,
+      team: player.team ?? "",
+      credential: ensureCredential,
+      renew: () => void renewCredential(),
+      touch: () => controls.touched || coarsePointer(),
+    };
     const handlers: PlayHandlers = {
       message: (m) => {
         // The server's team (#131): a rejoin's hello says it from now on.

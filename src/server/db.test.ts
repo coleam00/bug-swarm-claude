@@ -6,10 +6,12 @@ import { Database } from "bun:sqlite";
 import { hideCommand, resetCommand, statsCommand } from "../../scripts/admin-lib";
 import {
   TEAMS,
+  UNLOCK_COSTS,
   computeStats,
   hideName,
   openDb,
   playerBest,
+  playerWallet,
   rankOf,
   ranking,
   topFor,
@@ -18,6 +20,7 @@ import {
   resetData,
   teamTotals,
   topTen,
+  unlockItem,
   upsertPlayer,
   type RankEntry,
   type Team,
@@ -37,14 +40,14 @@ afterEach(() => {
 });
 
 let runs = 0;
-function run(playerId: string, at: string, opts: { touch?: boolean; finished?: boolean; score?: number } = {}) {
+function run(playerId: string, at: string, opts: { touch?: boolean; finished?: boolean; score?: number; kills?: number } = {}) {
   const runId = `run-${++runs}`;
   const start = new Date(Date.parse(at) - 60_000);
   const team = TEAMS[0];
   upsertPlayer(db, playerId, playerId.toUpperCase(), team, start);
   recordRunStarted(db, runId, playerId, start, team);
   if (opts.finished === false) return;
-  const end = { runId, playerId, score: opts.score ?? 60, squashes: 0, seconds: 60, touch: opts.touch ?? false, upgrades: [], team };
+  const end = { runId, playerId, score: opts.score ?? 60, squashes: opts.kills ?? 0, seconds: 60, touch: opts.touch ?? false, upgrades: [], team };
   recordRunEnded(db, end, new Date(at));
 }
 
@@ -186,10 +189,14 @@ test("hide command refuses, and creates nothing, when there is no database", () 
 const ZERO_STATS = { players: 0, finishedRuns: 0, medianRunsPerPlayer: 0, touchShare: 0 };
 const countRows = (table: string) => (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-test("resetData deletes every run and player and keeps hidden names", () => {
-  fixture(); // 9 runs (one abandoned) by 5 players
+test("resetData deletes every run, player and coin unlock and keeps hidden names", () => {
+  fixture(); // 9 runs (one abandoned) by 5 players, plus one with kills that buys a hat
+  run("a", "2026-11-28T15:05:00.000Z", { kills: UNLOCK_COSTS.hat });
+  expect(unlockItem(db, "a", "hat", new Date("2026-11-28T15:06:00.000Z")).ok).toBe(true);
   hideName(db, "Rude", new Date("2026-11-28T15:00:00.000Z"));
-  expect(resetData(db)).toEqual({ runs: 9, players: 5 });
+  expect(resetData(db)).toEqual({ runs: 10, players: 5 });
+  expect(countRows("unlocks")).toBe(0);
+  expect(playerWallet(db, "a")).toEqual({ coins: 0, unlocks: [] });
   expect(topTen(db)).toEqual([]);
   expect(computeStats(db)).toEqual(ZERO_STATS);
   expect(countRows("events")).toBe(0);
@@ -383,5 +390,39 @@ describe("openDb", () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("bug coins", () => {
+  const at = new Date("2026-11-28T15:30:00.000Z");
+
+  test("a player earns 1 coin per kill over their finished lives; abandoned runs and other players don't count", () => {
+    expect(playerWallet(db, "a")).toEqual({ coins: 0, unlocks: [] });
+    run("a", "2026-11-28T15:01:00.000Z", { kills: 12 });
+    run("a", "2026-11-28T15:02:00.000Z", { kills: 30 });
+    run("a", "2026-11-28T15:03:00.000Z", { kills: 99, finished: false });
+    run("b", "2026-11-28T15:04:00.000Z", { kills: 7 });
+    expect(playerWallet(db, "a")).toEqual({ coins: 42, unlocks: [] });
+    expect(playerWallet(db, "b")).toEqual({ coins: 7, unlocks: [] });
+  });
+
+  test("a hat costs 50: short of it nothing is spent; at 50 it unlocks and the balance drops by 50", () => {
+    run("a", "2026-11-28T15:01:00.000Z", { kills: UNLOCK_COSTS.hat - 1 });
+    expect(unlockItem(db, "a", "hat", at)).toEqual({ ok: false, reason: "coins", wallet: { coins: 49, unlocks: [] } });
+    run("a", "2026-11-28T15:02:00.000Z", { kills: 3 });
+    expect(unlockItem(db, "a", "hat", at)).toEqual({ ok: true, wallet: { coins: 2, unlocks: ["hat"] } });
+    expect(playerWallet(db, "a")).toEqual({ coins: 2, unlocks: ["hat"] });
+  });
+
+  test("an item is bought once: a second unlock charges nothing", () => {
+    run("a", "2026-11-28T15:01:00.000Z", { kills: 200 });
+    expect(unlockItem(db, "a", "hat", at).ok).toBe(true);
+    expect(unlockItem(db, "a", "hat", at)).toEqual({ ok: false, reason: "owned", wallet: { coins: 150, unlocks: ["hat"] } });
+    expect(countRows("unlocks")).toBe(1);
+  });
+
+  test("an unknown player has no coins and can't unlock", () => {
+    expect(unlockItem(db, "nobody", "hat", at)).toEqual({ ok: false, reason: "coins", wallet: { coins: 0, unlocks: [] } });
+    expect(countRows("unlocks")).toBe(0);
   });
 });

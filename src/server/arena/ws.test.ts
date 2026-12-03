@@ -13,6 +13,8 @@ import { createSnapshotReader } from "../../shared/arena/view";
 import { computeStats, findPlayer, hideName, openDb, playerBest, teamTotals, topTen, upsertPlayer } from "../db";
 import { TOP_CACHE_MS } from "../app";
 import { startServer, type RunningServer, type ServerOptions } from "../serve";
+import { credentialFor, credentialKey } from "../session";
+import { unlockItem } from "../db";
 import { HIDE_SWEEP_MS as REAL_HIDE_SWEEP_MS } from "./sockets";
 import type { ArenaStats } from "./rooms";
 
@@ -109,7 +111,9 @@ async function connect(): Promise<Client> {
 
 let nextPlayer = 0;
 const playerId = () => (nextPlayer++).toString(16).padStart(32, "0");
-const hello = (name: string, team = "tabs", v = PROTOCOL_VERSION) => encodeHello(v, name, team, playerId(), false);
+/** A player's credential, signed with this server's key (session.ts), as POST /api/session would hand it out. */
+const cred = (id: string) => credentialFor(credentialKey(db), id);
+const hello = (name: string, team = "tabs", v = PROTOCOL_VERSION) => encodeHello(v, name, team, cred(playerId()), false);
 
 async function enter(name: string, team = "tabs"): Promise<{ c: Client; welcome: Welcome }> {
   const c = await connect();
@@ -232,7 +236,7 @@ test(
 /** Says hello as player `key` (32 hex) with `team` ("" for none) and waits for the welcome. */
 async function enterAs(name: string, team: string, key = playerId()): Promise<Welcome> {
   const c = await connect();
-  c.send(encodeHello(PROTOCOL_VERSION, name, team, key, false));
+  c.send(encodeHello(PROTOCOL_VERSION, name, team, cred(key), false));
   return c.waitFor("welcome", () => c.got.find((m): m is Welcome => m.t === "welcome"));
 }
 
@@ -287,6 +291,52 @@ test(
     expect(await c.closed).toBe(1008);
     expect(c.got).toEqual([{ t: "error", code: "name" }]);
     expect(srv.rooms.stats().players).toBe(0);
+  },
+  TIMEOUT,
+);
+
+test(
+  "a hello's credential decides who joins: a forged or foreign one is refused with session and joins nothing",
+  async () => {
+    const id = "e".repeat(32);
+    const real = cred(id);
+    const forged = `${id}.${"A".repeat(43)}`;
+    const swapped = `${id}.${cred("f".repeat(32)).split(".")[1]}`;
+    const foreign = credentialFor(Buffer.alloc(32, 3), id);
+    for (const bad of [forged, swapped, foreign]) {
+      const c = await connect();
+      c.send(encodeHello(PROTOCOL_VERSION, "Imposter", "tabs", bad, false));
+      expect(await c.closed).toBe(1008);
+      expect(c.got).toEqual([{ t: "error", code: "session" }]);
+    }
+    expect(srv.rooms.stats().players).toBe(0);
+    // The real one joins, and its life is saved as the id it proves.
+    const w = await enterAs("Rightful", "tabs", id);
+    srv.rooms.room(w.arena)!.state.players.find((p) => p.id === w.you)!.score = 12;
+    expect(real.startsWith(id)).toBe(true);
+    await srv.stop();
+    expect(playerBest(db, id)).toBe(12);
+  },
+  TIMEOUT,
+);
+
+test(
+  "a player who unlocked the hat wears it in the roster and their join; one bought mid-arena goes on for everyone at once",
+  async () => {
+    const hatted = "1".repeat(32);
+    upsertPlayer(db, hatted, "Hatter", "tabs", new Date());
+    db.query("INSERT INTO events (type, at, run_id, player_id, score, squashes, team) VALUES ('run_ended', ?, 'r-hat', ?, 500, 50, 'tabs')").run(new Date().toISOString(), hatted);
+    expect(unlockItem(db, hatted, "hat", new Date()).ok).toBe(true);
+    const plain = await enter("Plain");
+    const hatter = await enterAs("Hatter", "tabs", hatted);
+    expect(hatter.roster.find((r) => r.id === hatter.you)).toMatchObject({ name: "Hatter", hat: 1 });
+    expect(hatter.roster.find((r) => r.id === plain.welcome.you)!.hat).toBeUndefined();
+    await plain.c.waitFor("the hatter's join", () => plain.c.got.some((m) => m.t === "event" && m.kind === "join" && m.hat === 1 && m.id === hatter.you));
+    // Plain buys one now: everyone in the arena is told, and a later joiner sees it in the roster.
+    srv.rooms.hatOn(`${(nextPlayer - 1).toString(16).padStart(32, "0")}`);
+    await plain.c.waitFor("the hat event", () => plain.c.got.some((m) => m.t === "event" && m.kind === "hat" && m.id === plain.welcome.you));
+    const late = await enter("Late");
+    expect(late.welcome.roster.find((r) => r.id === plain.welcome.you)).toMatchObject({ hat: 1 });
   },
   TIMEOUT,
 );
@@ -383,11 +433,14 @@ async function ghost(name: string): Promise<{ end: () => void }> {
           // One masked text frame (client frames must be masked) carrying the hello.
           const payload = new TextEncoder().encode(hello(name));
           const mask = [1, 2, 3, 4];
-          const frame = new Uint8Array(2 + 4 + payload.length);
+          // A hello with a credential (v16) is over 125 bytes: the 16-bit length form (126, then 2 bytes).
+          const frame = new Uint8Array(4 + 4 + payload.length);
           frame[0] = 0x81;
-          frame[1] = 0x80 | payload.length; // under 126 bytes
-          frame.set(mask, 2);
-          payload.forEach((b, i) => (frame[6 + i] = b ^ mask[i % 4]!));
+          frame[1] = 0x80 | 126;
+          frame[2] = payload.length >> 8;
+          frame[3] = payload.length & 0xff;
+          frame.set(mask, 4);
+          payload.forEach((b, i) => (frame[8 + i] = b ^ mask[i % 4]!));
           sock.write(frame);
           resolve();
         },
@@ -439,7 +492,7 @@ test(
   async () => {
     const key = "f".repeat(32);
     const c = await connect();
-    c.send(encodeHello(PROTOCOL_VERSION, "Toucher", "spaces", key, true));
+    c.send(encodeHello(PROTOCOL_VERSION, "Toucher", "spaces", cred(key), true));
     await c.waitFor("a snapshot", () => c.got.some((m) => m.t === "snapshot"));
     // Well under 5 s old, but with points: it is a life (#114).
     srv.rooms.room(1)!.state.players.find((p) => p.name === "Toucher")!.score = 5;
@@ -462,7 +515,7 @@ test(
     srv = serve({ allowLoad: true });
     for (let i = 0; i < 300; i++) {
       const c = await connect();
-      c.send(encodeHello(PROTOCOL_VERSION, `Churn${i}`, i % 2 ? "spaces" : "tabs", (0x1140000 + i).toString(16).padStart(32, "0"), false));
+      c.send(encodeHello(PROTOCOL_VERSION, `Churn${i}`, i % 2 ? "spaces" : "tabs", cred((0x1140000 + i).toString(16).padStart(32, "0")), false));
       await c.waitFor("the welcome", () => c.got.some((m) => m.t === "welcome"));
       await c.close();
     }
@@ -480,8 +533,8 @@ test(
     const [ka, kb] = ["a".repeat(32), "b".repeat(32)];
     const a = await connect();
     const b = await connect();
-    a.send(encodeHello(PROTOCOL_VERSION, "Ada", "tabs", ka, false));
-    b.send(encodeHello(PROTOCOL_VERSION, "Bob", "spaces", kb, true));
+    a.send(encodeHello(PROTOCOL_VERSION, "Ada", "tabs", cred(ka), false));
+    b.send(encodeHello(PROTOCOL_VERSION, "Bob", "spaces", cred(kb), true));
     for (const c of [a, b]) await c.waitFor("a snapshot", () => c.got.some((m) => m.t === "snapshot"));
     // Ada has points mid-life.
     const room = srv.rooms.room(1)!;

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { TopRow } from "./api";
-import { fmt, topLine } from "./over";
+import { HAT_BUTTON, coinsLine, fmt, hatOffer, topLine } from "./over";
 
 const rows = (scores: number[]): TopRow[] => scores.map((score, i) => ({ name: `p${i}`, score }));
 const TEN = rows([5000, 4000, 3000, 2500, 2000, 1500, 1200, 1000, 900, 800]);
@@ -40,4 +40,19 @@ test("nothing without a rank or a best: hidden, no saved life yet, or the read f
 
 test("counts are written as the board writes them", () => {
   expect(fmt(466548)).toBe("466,548");
+});
+
+test("the coin balance: one coin, many coins, with the board's separators", () => {
+  expect(coinsLine(0)).toBe("0 coins");
+  expect(coinsLine(1)).toBe("1 coin");
+  expect(coinsLine(1250)).toBe("1,250 coins");
+});
+
+test("the hat is offered only from the server's wallet: owned, affordable, or not at all", () => {
+  expect(hatOffer(null)).toBeNull();
+  expect(hatOffer({ coins: 49, unlocks: [] })).toBeNull();
+  expect(hatOffer({ coins: 50, unlocks: [] })).toBe("buy");
+  expect(hatOffer({ coins: 0, unlocks: ["hat"] })).toBe("owned");
+  expect(hatOffer({ coins: 500, unlocks: ["hat"] })).toBe("owned");
+  expect(HAT_BUTTON).toBe("Unlock hat · 50 coins");
 });

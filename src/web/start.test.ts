@@ -24,12 +24,12 @@ const [TABS, SPACES] = TEAMS;
 const REFUSED = nameMessage("blocked");
 
 test("first visit: an empty name field and Play, no team, no message", () => {
-  const view = startView({ id, name: null, team: null }, null);
+  const view = startView({ id, name: null, team: null, credential: null }, null);
   expect(view).toEqual({ kind: "entry", name: "", team: null, message: null });
 });
 
 test("first visit: Play with a good name starts with no team (the server picks); a bad name gets one short message", () => {
-  const view = startView({ id, name: null, team: null }, null);
+  const view = startView({ id, name: null, team: null, credential: null }, null);
   expect(pressPlay(view, "  Robo   Cop ")).toEqual({ kind: "start", name: "Robo Cop", team: null });
   expect(pressPlay(view, "")).toEqual({ kind: "message", text: "2 to 16 characters" });
   expect(pressPlay(view, "a".repeat(17))).toEqual({ kind: "message", text: "2 to 16 characters" });
@@ -39,13 +39,13 @@ test("first visit: Play with a good name starts with no team (the server picks);
 });
 
 test("first visit: Enter does what Play does", () => {
-  const view = startView({ id, name: null, team: null }, null);
+  const view = startView({ id, name: null, team: null, credential: null }, null);
   expect(pressEnter(view, "Robo")).toEqual({ kind: "start", name: "Robo", team: null });
   expect(pressEnter(view, "x")).toEqual({ kind: "message", text: "2 to 16 characters" });
 });
 
 test("the message shows after a bad attempt and typing clears it", () => {
-  const view = startView({ id, name: null, team: null }, null);
+  const view = startView({ id, name: null, team: null, credential: null }, null);
   const shown = showMessage(view, "2 to 16 characters");
   expect(shown).toEqual({ kind: "entry", name: "", team: null, message: "2 to 16 characters" });
   expect(typed(shown)).toEqual(view);
@@ -53,14 +53,14 @@ test("the message shows after a bad attempt and typing clears it", () => {
 });
 
 test("returning: one Play as button, and Enter or the button plays with the stored name and team", () => {
-  const view = startView({ id, name: "Robo", team: SPACES }, null);
+  const view = startView({ id, name: "Robo", team: SPACES, credential: null }, null);
   expect(view).toEqual({ kind: "returning", name: "Robo", team: SPACES });
   expect(pressEnter(view, "")).toEqual({ kind: "start", name: "Robo", team: SPACES });
   expect(pressPlay(view, "")).toEqual({ kind: "start", name: "Robo", team: SPACES });
 });
 
 test("change name: the field comes back filled in, and Play keeps the player's team", () => {
-  const returning = startView({ id, name: "Robo", team: SPACES }, null);
+  const returning = startView({ id, name: "Robo", team: SPACES, credential: null }, null);
   const view = changeName(returning);
   expect(view).toEqual({ kind: "entry", name: "Robo", team: SPACES, message: null });
   expect(pressPlay(view, "Robo Two")).toEqual({ kind: "start", name: "Robo Two", team: SPACES });
@@ -70,13 +70,13 @@ test("change name: the field comes back filled in, and Play keeps the player's t
 });
 
 test("a player from before teams gets the field filled in and no team: the server picks", () => {
-  const view = startView({ id, name: "Old Timer", team: null }, null);
+  const view = startView({ id, name: "Old Timer", team: null, credential: null }, null);
   expect(view).toEqual({ kind: "entry", name: "Old Timer", team: null, message: null });
   expect(pressPlay(view, "Old Timer")).toEqual({ kind: "start", name: "Old Timer", team: null });
 });
 
 test("a stored name the rules now refuse: an empty field, the team kept, and the message shown", () => {
-  const view: StartView = startView({ id, name: null, team: TABS }, REFUSED);
+  const view: StartView = startView({ id, name: null, team: TABS, credential: null }, REFUSED);
   expect(view).toEqual({ kind: "entry", name: "", team: TABS, message: "Pick a different name" });
   expect(pressEnter(view, "Robo")).toEqual({ kind: "start", name: "Robo", team: TABS });
 });
@@ -84,7 +84,7 @@ test("a stored name the rules now refuse: an empty field, the team kept, and the
 test("a stored bot name: the name field, filled in, says why, instead of Play as", () => {
   const notice = openingNotice(false, "bot alice");
   expect(notice).toBe(BOT_NAME_MESSAGE);
-  expect(startView({ id, name: "bot alice", team: SPACES }, notice)).toEqual({ kind: "entry", name: "bot alice", team: SPACES, message: BOT_NAME_MESSAGE });
+  expect(startView({ id, name: "bot alice", team: SPACES, credential: null }, notice)).toEqual({ kind: "entry", name: "bot alice", team: SPACES, message: BOT_NAME_MESSAGE });
   // A name the rules now refuse says so first; any other stored name says nothing.
   expect(openingNotice(true, "bot alice")).toBe(REFUSED);
   expect(openingNotice(false, "Robo")).toBeNull();
@@ -92,7 +92,7 @@ test("a stored bot name: the name field, filled in, says why, instead of Play as
 });
 
 test("a bot name is refused before joining, by Play and by Enter", () => {
-  const view = startView({ id, name: null, team: null }, null);
+  const view = startView({ id, name: null, team: null, credential: null }, null);
   expect(pressPlay(view, "bot alice")).toEqual({ kind: "message", text: BOT_NAME_MESSAGE });
   expect(pressPlay(view, "BOT  Bob")).toEqual({ kind: "message", text: BOT_NAME_MESSAGE });
   expect(pressEnter(view, "Bot carl")).toEqual({ kind: "message", text: BOT_NAME_MESSAGE });

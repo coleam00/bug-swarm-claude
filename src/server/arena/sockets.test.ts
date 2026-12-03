@@ -9,7 +9,7 @@ import { CLOSE_RESTARTING, createArenaSockets, newSocketData, type SocketData } 
 
 test("a hello that arrives after restart is answered restarting and joins nothing", () => {
   const rooms = new Rooms({ startTimer: () => () => {} });
-  const sockets = createArenaSockets(rooms);
+  const sockets = createArenaSockets(rooms, { verify: () => "d".repeat(32) });
   const sent: string[] = [];
   const closes: number[] = [];
   const ws = {
@@ -22,7 +22,7 @@ test("a hello that arrives after restart is answered restarting and joins nothin
   sockets.open!(ws);
   sockets.restart();
   expect(sockets.openCount).toBe(1);
-  sockets.message!(ws, encodeHello(PROTOCOL_VERSION, "Late", "tabs", "d".repeat(32), false));
+  sockets.message!(ws, encodeHello(PROTOCOL_VERSION, "Late", "tabs", `${"d".repeat(32)}.${"A".repeat(43)}`, false));
   expect(sent).toEqual(Array(2).fill(JSON.stringify({ t: "error", code: "restarting" })));
   expect(closes).toEqual([CLOSE_RESTARTING, CLOSE_RESTARTING]);
   expect(rooms.stats().arenas).toEqual([]);
@@ -33,7 +33,7 @@ test("a hello that arrives after restart is answered restarting and joins nothin
 test("a send buffer over the bound drops the socket only after slowMs straight; draining below it starts the wait again (#104)", async () => {
   const rooms = new Rooms({ startTimer: () => () => {} });
   let t = 0;
-  const sockets = createArenaSockets(rooms, { now: () => t, liveness: { pingMs: 5, silentMs: 1e9, slowBytes: 100, slowMs: 1000 } });
+  const sockets = createArenaSockets(rooms, { verify: () => null, now: () => t, liveness: { pingMs: 5, silentMs: 1e9, slowBytes: 100, slowMs: 1000 } });
   let buffered = 0;
   let terminated = false;
   const ws = {

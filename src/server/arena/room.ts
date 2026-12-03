@@ -49,6 +49,7 @@ import {
   GOLDEN,
   GRENADE,
   JOIN,
+  HAT_ON,
   LEAVE,
   OVER,
   PICKUP,
@@ -92,7 +93,7 @@ export type Send = (message: string) => boolean;
 
 /** A finished life, as the server saves it: who played it, and what the simulation scored. */
 export type LifeRecord = {
-  /** The browser's player id from the hello. */
+  /** The player id the hello's credential proved (session.ts). */
   playerKey: string;
   name: string;
   team: Team;
@@ -104,8 +105,11 @@ export type LifeRecord = {
   endedAtMs: number;
 };
 
-/** Who a member is beyond their robot: the hello's player id and touch flag. */
-export type MemberInfo = { playerKey: string; touch: boolean };
+/**
+ * Who a member is beyond their robot: the player id their hello's credential proved (session.ts),
+ * their touch flag, and whether they wear the hat they unlocked with bug coins.
+ */
+export type MemberInfo = { playerKey: string; touch: boolean; hat?: boolean };
 
 type Member = MemberInfo & {
   player: Player;
@@ -279,7 +283,7 @@ export class Room {
     this.members.delete(id);
     // Out of a life, so leaving ends none and nothing is saved.
     leavePlayer(this.state, id);
-    this.away.set(id, { name: m.player.name, team: m.player.team, info: { playerKey: m.playerKey, touch: m.touch }, send: m.send, needKey: true });
+    this.away.set(id, { name: m.player.name, team: m.player.team, info: { playerKey: m.playerKey, touch: m.touch, hat: m.hat }, send: m.send, needKey: true });
     this.broadcast({ t: EVENT, kind: LEAVE, id });
   }
 
@@ -365,7 +369,24 @@ export class Room {
   }
 
   roster(): RosterEntry[] {
-    return this.state.players.map((p) => ({ id: p.id, name: p.name, team: p.team }));
+    return this.state.players.map((p) => (this.members.get(p.id)?.hat ? { id: p.id, name: p.name, team: p.team, hat: 1 } : { id: p.id, name: p.name, team: p.team }));
+  }
+
+  /**
+   * A player just unlocked the hat (POST /api/me/unlock): each of their members here puts it on and
+   * everyone is told (`hat` event); one moved away wears it when they come back. Returns how many
+   * members put it on.
+   */
+  hatOn(playerKey: string): number {
+    let n = 0;
+    for (const m of this.members.values()) {
+      if (m.playerKey !== playerKey || m.hat) continue;
+      m.hat = true;
+      n++;
+      this.broadcast({ t: EVENT, kind: HAT_ON, id: m.player.id });
+    }
+    for (const a of this.away.values()) if (a.info.playerKey === playerKey) a.info.hat = true;
+    return n;
   }
 
   /**
@@ -383,8 +404,8 @@ export class Room {
       }
     }
     const player = joinPlayer(this.state, name, team);
-    this.broadcast({ t: EVENT, kind: JOIN, id: player.id, name, team });
-    this.members.set(player.id, { playerKey: info.playerKey, touch: info.touch, player, send, queue: [], ack: 0, lastSeq: 0, view: createViewState(), hidden: false });
+    this.broadcast(info.hat ? { t: EVENT, kind: JOIN, id: player.id, name, team, hat: 1 } : { t: EVENT, kind: JOIN, id: player.id, name, team });
+    this.members.set(player.id, { playerKey: info.playerKey, touch: info.touch, hat: info.hat === true, player, send, queue: [], ack: 0, lastSeq: 0, view: createViewState(), hidden: false });
     this.markLeaving();
     return player;
   }

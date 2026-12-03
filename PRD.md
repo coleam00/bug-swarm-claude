@@ -23,7 +23,8 @@ Release 1 played well alone, but the robot fired by itself, so there was little 
 - 3 hits put you **down**. Anyone within 110 units of you for 1 s, even moving and shooting, revives you with 1 hit left. If nobody does within 10 s, the life ends, its score is saved, and one tap drops you back in.
 - Scoring: kills score by kind; consecutive hits build a streak multiplier (x1 to x3) that a miss resets; a shot a beetle's shell blocks neither builds nor resets it; a revive scores 50. Every point counts for your team.
 - Pickups drop from kills and last a short time: review laser (shots pierce), test shield (blocks one hit), refactor bomb (clears bugs around you), CI drone (an orbiting helper that fires on its own for 12 s), invisibility cloak (bugs stop targeting you for 10 s, though contact still hurts). Your first life of a session starts with a test shield up.
-- The life-over screen shows the score, best, rank and team totals, and one tap or key starts the next life.
+- The life-over screen shows the score, best, bug coin balance, rank and team totals, and one tap or key starts the next life.
+- **Bug coins** (owner exception, 2026-12-02): each kill in a saved life earns its player 1 coin, kept across lives on the server. A button on the life-over screen (`POST /api/me/unlock`, by the player's server-signed credential) spends 50 coins to unlock a hat cosmetic, once per player, and the hat is drawn on their robot for everyone in the arena. Coins are earned in play only, never bought with money, and change nothing about scoring.
 - `/board` shows the top 10 lives, the Tabs vs Spaces totals and how many people are playing now, readable on a stream.
 - Merges during the stream redeploy the game; players reconnect on their own and no life's score is lost to a deploy.
 
@@ -36,7 +37,7 @@ Release 1 played well alone, but the robot fired by itself, so there was little 
 - 20 Hz server ticks; clients predict their own movement and interpolate everything else about 100 ms behind, so controls feel immediate on a 100 ms connection.
 - Redeploy-safe: on shutdown every life in progress is ended and saved (except a 0-point life under 5 s, which is not a life); clients reconnect with backoff and reload when the server's build id changes.
 - Every name shown passes the name rules, and `bun run hide "<name>"` removes it from every board and every live arena within 5 seconds.
-- No account, no purchases, no ads, no audio.
+- No account, no purchases with money, no ads, no audio. Bug coins are earned in play and spent only on cosmetics (owner exception, 2026-12-02).
 
 ## Acceptance (the whole release)
 
@@ -56,7 +57,7 @@ No phase gates: the owner (the orchestrator) files small items in dependency ord
 
 ## Non-goals
 
-- Accounts, sign-in, saved progress, purchases, ads, audio.
+- Accounts, sign-in, saved progress, purchases, ads, audio. Exception (2026-12-02): bug coins and the cosmetics they unlock are saved per player, and spending coins is the one in-game purchase; nothing is bought with money.
 - Friendly fire, except the grenade's blast.
 - Reading YouTube chat or any outside service.
 - A matchmaking service, regions, or more than one server process.
@@ -68,3 +69,7 @@ No phase gates: the owner (the orchestrator) files small items in dependency ord
 - Scores are computed by the server, so release 1's plausibility caps and the score review hold do not apply to arena lives.
 - Bots are allowed in arenas and in tests, always named with a `bot ` prefix the name rules reserve for the server, and never on any board or in `stats`.
 - Evidence of frame rate, touch and layout: Chrome on the factory's machine, headless or with device emulation, counts. Never ask for a physical device.
+
+## Decided by the owner (12/02/2026)
+
+- Bug coins are an approved exception to "no saved progress" and "no purchases": a player earns 1 coin per bug killed in a saved life, the balance is kept per player (a server-minted id in a signed credential, still no account), and 50 coins unlock a hat cosmetic. Coins are earned in game, never bought with money, and buy cosmetics only, never anything that affects play or score.

@@ -13,6 +13,7 @@ import { JOINS_PER_ADDRESS_PER_MINUTE, MAX_SOCKETS_PER_ADDRESS, MAX_WATCHERS_PER
 import { encodeHello, encodeInput, encodeWatch } from "../../shared/arena/protocol";
 import { computeStats, openDb } from "../db";
 import { startServer, type RunningServer, type ServerOptions } from "../serve";
+import { credentialFor, credentialKey } from "../session";
 
 const TIMEOUT = 30_000;
 const LIVENESS = { pingMs: 100, silentMs: 60_000 };
@@ -154,7 +155,7 @@ async function until(what: string, ok: () => boolean, ms = TIMEOUT - 5000): Prom
 }
 
 let nextPlayer = 0;
-const hello = (name: string) => encodeHello(PROTOCOL_VERSION, name, "tabs", (nextPlayer++).toString(16).padStart(32, "0"), false);
+const hello = (name: string) => encodeHello(PROTOCOL_VERSION, name, "tabs", credentialFor(credentialKey(db), (nextPlayer++).toString(16).padStart(32, "0")), false);
 const welcomed = (c: Raw) => c.got.some((m) => m.t === "welcome");
 const refusedWith = (c: Raw, code: string) => c.got.some((m) => m.t === "error" && m.code === code);
 

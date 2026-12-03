@@ -4,7 +4,7 @@
 import { bugDef } from "../src/shared/arena/bugs/registry";
 import { BUG_KINDS, DT, MAX_SOCKETS_PER_ADDRESS, MAX_WATCHERS, MAX_WATCHERS_PER_ADDRESS, WORLD_H, WORLD_W } from "../src/shared/arena/constants";
 import { createObservation, setObservedBug, setObservedPickup, type Observation } from "../src/shared/arena/policies";
-import { ERROR_FULL, ERROR_LIMIT, type ErrorCode, type Snapshot } from "../src/shared/arena/protocol";
+import { ERROR_FULL, ERROR_LIMIT, type ErrorCode, type Snapshot, CREDENTIAL } from "../src/shared/arena/protocol";
 import { nextRandom, type Rng } from "../src/shared/arena/rng";
 import { TEAMS, type Team } from "../src/server/rules";
 
@@ -128,9 +128,15 @@ export function stepWander(w: Wander, rng: Rng, x: number, y: number, out: { mx:
   out.aim = w.aim;
 }
 
-/** A random 32-hex player id, as a browser makes one. */
-export function randomPlayerId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+/**
+ * A new player's credential from the server under test (POST /api/session), as a page asks for
+ * one: a bot can't make up its own id (v16), so each bot is a player the server minted.
+ */
+export async function fetchCredential(base: string, get: typeof fetch = fetch): Promise<string> {
+  const res = await get(`${base.replace(/\/$/, "")}/api/session`, { method: "POST", signal: AbortSignal.timeout(5000) });
+  const body = (await res.json()) as { credential?: unknown };
+  if (!res.ok || typeof body.credential !== "string" || !CREDENTIAL.test(body.credential)) throw new Error(`POST /api/session: HTTP ${res.status}`);
+  return body.credential;
 }
 
 /**

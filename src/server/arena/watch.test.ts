@@ -10,6 +10,7 @@ import type { ServerMessage, Welcome } from "../../shared/arena/protocol";
 import { watchArena, type PlayHandlers, type WatchConnection } from "../../web/arena/net";
 import { computeStats, openDb } from "../db";
 import { startServer, type RunningServer, type ServerOptions } from "../serve";
+import { credentialFor, credentialKey } from "../session";
 
 const TIMEOUT = 15_000;
 const KEY = "d".repeat(32);
@@ -89,7 +90,8 @@ function player() {
   return { on, got, statuses, newBuilds, welcomes: () => got.filter((m): m is Welcome => m.t === "welcome") };
 }
 
-const hello = { name: "Watcher", team: "tabs", player: KEY, touch: () => false };
+// Signed with this test's database key when the hello goes (session.ts), so it plays as KEY.
+const hello = { name: "Watcher", team: "tabs", credential: async () => credentialFor(credentialKey(db), KEY), renew: () => {}, touch: () => false };
 
 test(
   "a watching connection plays on the same socket: a player welcome, one socket on the server, out of the demo arena",

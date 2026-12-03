@@ -1,9 +1,12 @@
 import { checkName, isTeam, type Team } from "../server/rules";
+import { CREDENTIAL } from "../shared/arena/protocol";
 
-// Who is playing: a random id this browser makes on its first visit, the name they picked and
-// their team. Kept in localStorage; where that is unavailable (private mode, blocked storage) it
-// lives in memory for this page only. A player from before teams has a name and no team.
-export type Player = { id: string; name: string | null; team: Team | null };
+// Who is playing: the name they picked, their team, and the credential the server signed for them
+// (POST /api/session, session.ts), whose first part is their player id. Until the page has one,
+// `id` is a random placeholder no server knows. Kept in localStorage; where that is unavailable
+// (private mode, blocked storage) it lives in memory for this page only. A player from before
+// teams has a name and no team; one from before credentials (v16) gets a new id with their first.
+export type Player = { id: string; name: string | null; team: Team | null; credential: string | null };
 
 const KEY = "bugswarm.player";
 let memory: Player | null = null;
@@ -18,11 +21,25 @@ export function loadPlayer(): Player {
     stored = null;
   }
   const s = (stored ?? memory) as Partial<Player> | null;
-  const id = typeof s?.id === "string" && /^[0-9a-f]{32}$/.test(s.id) ? s.id : newId();
+  const credential = typeof s?.credential === "string" && CREDENTIAL.test(s.credential) ? s.credential : null;
+  const id = credential !== null ? idOf(credential) : typeof s?.id === "string" && /^[0-9a-f]{32}$/.test(s.id) ? s.id : newId();
   const name = typeof s?.name === "string" && checkName(s.name).ok ? s.name : null;
   if (typeof s?.name === "string" && name === null) refused = s.name;
   const team = isTeam(s?.team) ? s.team : null;
-  return save({ id, name, team });
+  return save({ id, name, team, credential });
+}
+
+/** The player id a credential carries (its part before the dot). */
+const idOf = (credential: string): string => credential.slice(0, credential.indexOf("."));
+
+/** Stores the credential the server signed; the player's id becomes the one in it. */
+export function setPlayerCredential(credential: string): Player {
+  return save({ ...loadPlayer(), id: idOf(credential), credential });
+}
+
+/** Forgets a credential the server refused (session code), so the next hello asks for a new one. */
+export function clearPlayerCredential(): Player {
+  return save({ ...loadPlayer(), credential: null });
 }
 
 /**

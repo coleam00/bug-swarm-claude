@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { fetchBest, fetchPlaying, fetchTeams, fetchTop } from "./api";
+import { fetchBest, fetchPlaying, fetchSession, fetchWallet, unlock, fetchTeams, fetchTop } from "./api";
 import { TEAMS } from "../server/rules";
 
 const realFetch = globalThis.fetch;
@@ -79,4 +79,47 @@ test("fetchPlaying: the board's people playing now, else a failure instead of th
   expect(await fetchPlaying()).toBe("failed");
   respond = down;
   expect(await fetchPlaying()).toBe("failed");
+});
+
+const CRED = `${"0123456789abcdef".repeat(2)}.${"A".repeat(43)}`;
+
+test("fetchSession: the server's credential, else a failure instead of throwing", async () => {
+  respond = () => json(200, { player: "0123456789abcdef".repeat(2), credential: CRED });
+  expect(await fetchSession()).toBe(CRED);
+  expect(url).toBe("/api/session");
+  respond = () => json(200, { credential: "not one" });
+  expect(await fetchSession()).toBe("failed");
+  respond = down;
+  expect(await fetchSession()).toBe("failed");
+});
+
+test("fetchWallet and unlock send the credential as a bearer token, never an id in the URL", async () => {
+  let init: RequestInit | undefined;
+  globalThis.fetch = (async (to: string, i?: RequestInit) => {
+    url = to;
+    init = i;
+    return respond();
+  }) as unknown as typeof fetch;
+  const auth = () => new Headers(init?.headers).get("authorization");
+  respond = () => json(200, { coins: 73, unlocks: [] });
+  expect(await fetchWallet(CRED)).toEqual({ coins: 73, unlocks: [] });
+  expect(url).toBe("/api/me/coins");
+  expect(auth()).toBe(`Bearer ${CRED}`);
+  respond = () => json(401, { error: "session" });
+  expect(await fetchWallet(CRED)).toBe("session");
+  respond = () => json(200, { coins: "73", unlocks: [] });
+  expect(await fetchWallet(CRED)).toBe("failed");
+
+  respond = () => json(200, { coins: 23, unlocks: ["hat"] });
+  expect(await unlock(CRED, "hat")).toEqual({ ok: true, wallet: { coins: 23, unlocks: ["hat"] } });
+  expect(url).toBe("/api/me/unlock");
+  expect(init?.method).toBe("POST");
+  expect(auth()).toBe(`Bearer ${CRED}`);
+  expect(JSON.parse(String(init?.body))).toEqual({ item: "hat" });
+  respond = () => json(409, { error: "coins", coins: 12, unlocks: [] });
+  expect(await unlock(CRED, "hat")).toEqual({ ok: false, wallet: { coins: 12, unlocks: [] } });
+  respond = () => json(401, { error: "session" });
+  expect(await unlock(CRED, "hat")).toBe("failed");
+  respond = down;
+  expect(await unlock(CRED, "hat")).toBe("failed");
 });

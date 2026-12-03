@@ -1,8 +1,10 @@
 import { TEAMS, type Team } from "../server/rules";
+import { CREDENTIAL } from "../shared/arena/protocol";
+import { isUnlockItem, type UnlockItem } from "../shared/coins";
 import { parseBoard } from "./board/data";
 
 // The API client for the life-over screen's reads (the arena saves lives on the server; nothing
-// here writes). Nothing here throws to its caller and nothing blocks play: every failure is
+// here writes: spending coins, POST /api/unlock, has no caller in the page yet). Nothing here throws to its caller and nothing blocks play: every failure is
 // logged and reported as a value the screen can show.
 const TIMEOUT_MS = 5000;
 
@@ -92,6 +94,66 @@ export async function fetchBest(playerId: string): Promise<number | null | "fail
     console.error(`best score failed: HTTP ${res.status}`);
   } catch (err) {
     console.error("best score failed", err);
+  }
+  return "failed";
+}
+
+/** A new player's credential from the server (POST /api/session, server/session.ts). */
+export async function fetchSession(): Promise<string | "failed"> {
+  try {
+    const res = await call("/api/session", { method: "POST" });
+    const body = (await res.json()) as { credential?: unknown };
+    if (res.ok && typeof body.credential === "string" && CREDENTIAL.test(body.credential)) return body.credential;
+    console.error(`session failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("session failed", err);
+  }
+  return "failed";
+}
+
+/** The player's bug coins as the server counts them (1 per kill of a saved life, minus what they spent) and what they unlocked. */
+export type Wallet = { coins: number; unlocks: UnlockItem[] };
+
+function parseWallet(v: unknown): Wallet | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { coins, unlocks } = v as Record<string, unknown>;
+  if (!count(coins) || !Array.isArray(unlocks)) return null;
+  return { coins, unlocks: unlocks.filter(isUnlockItem) };
+}
+
+const authorized = (credential: string): HeadersInit => ({ authorization: `Bearer ${credential}` });
+
+/** The caller's wallet, by their credential (GET /api/me/coins); "session" when the server refuses the credential. */
+export async function fetchWallet(credential: string): Promise<Wallet | "session" | "failed"> {
+  try {
+    const res = await fetch("/api/me/coins", { headers: authorized(credential), signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.status === 401) return "session";
+    const wallet = res.ok ? parseWallet(await res.json()) : null;
+    if (wallet) return wallet;
+    console.error(`coins failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("coins failed", err);
+  }
+  return "failed";
+}
+
+/**
+ * Spends the caller's coins on an item (POST /api/me/unlock). The wallet after it, also when the
+ * server refused (already owned, or too few coins: the 409's wallet), else "failed".
+ */
+export async function unlock(credential: string, item: UnlockItem): Promise<{ ok: boolean; wallet: Wallet } | "failed"> {
+  try {
+    const res = await fetch("/api/me/unlock", {
+      method: "POST",
+      headers: { ...authorized(credential), "content-type": "application/json" },
+      body: JSON.stringify({ item }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const wallet = res.ok || res.status === 409 ? parseWallet(await res.json()) : null;
+    if (wallet) return { ok: res.ok, wallet };
+    console.error(`unlock failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("unlock failed", err);
   }
   return "failed";
 }

@@ -48,6 +48,7 @@ import {
   ERROR,
   ERROR_BUILD,
   ERROR_BUSY,
+  ERROR_SESSION,
   ERROR_FULL,
   ERROR_HELLO,
   ERROR_LIMIT,
@@ -153,8 +154,15 @@ export type ArenaSocketOptions = {
   sweepMs?: number;
   /** The per-address limits (gate.ts); defaults to none (createOpenGate). serve.ts passes the real one. */
   gate?: AddressGate;
+  /**
+   * The player id a hello's credential proves, or null (session.ts Sessions.verify). Required, with
+   * no default: a hello is only ever joined as the player the server signed for, never as the id it names.
+   */
+  verify: (credential: string) => string | null;
   /** The team stored for a player key, or null (none yet, or a new player). Defaults to none. */
   teamOf?: (playerKey: string) => Team | null;
+  /** Whether a player unlocked the hat (db.ts playerWallet). Read per hello, never in the tick. Defaults to none. */
+  hatOf?: (playerKey: string) => boolean;
   /** Each team's total, for a tie in the team pick (rules.ts pickTeam). Defaults to even. */
   teamTotals?: () => Record<Team, number>;
   /** Where the first admitted sockets' addresses, the refusals and the slow drops are written. Defaults to nowhere. */
@@ -171,7 +179,7 @@ export type ArenaSockets = WebSocketHandler<SocketData> & {
   readonly openCount: number;
 };
 
-export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}): ArenaSockets {
+export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions): ArenaSockets {
   const now = opts.now ?? Date.now;
   const { pingMs, silentMs } = opts.liveness ?? { pingMs: PING_MS, silentMs: SILENT_MS };
   const slowBytes = opts.liveness?.slowBytes ?? SLOW_BUFFER_BYTES;
@@ -183,6 +191,7 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
   let busyLoggedAt = -Infinity;
   const isHidden = opts.isHidden ?? (() => false);
   const teamOf = opts.teamOf ?? (() => null);
+  const hatOf = opts.hatOf ?? (() => false);
   const totals = opts.teamTotals ?? (() => Object.fromEntries(TEAMS.map((t) => [t, 0])) as Record<Team, number>);
   const sweepMs = opts.sweepMs ?? HIDE_SWEEP_MS;
   /** The welcomed sockets, which the sweep checks. */
@@ -237,6 +246,9 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
     const name = checkName(m.name);
     if (!name.ok || isBotName(name.name) || isHidden(name.name)) return refuse(ws, ERROR_NAME);
     if (m.team !== "" && !isTeam(m.team)) return refuse(ws, ERROR_TEAM);
+    // Who this is, from the credential's signature alone (session.ts).
+    const playerKey = opts.verify(m.player);
+    if (playerKey === null) return refuse(ws, ERROR_SESSION);
     // The people cap before the join limit: a page retrying `busy` spends none of its joins.
     if (rooms.full) {
       const t = now();
@@ -256,8 +268,8 @@ export function createArenaSockets(rooms: Rooms, opts: ArenaSocketOptions = {}):
     if (ws.data.watcher !== null) rooms.unwatch(ws.data.watcher);
     ws.data.watcher = null;
     releaseWatch(ws);
-    const team = teamOf(m.player) ?? (isTeam(m.team) ? m.team : pickTeam(rooms.playingByTeam(), totals));
-    const entered = rooms.join(name.name, team, { playerKey: m.player, touch: m.touch }, (msg) => ws.send(msg) !== 0);
+    const team = teamOf(playerKey) ?? (isTeam(m.team) ? m.team : pickTeam(rooms.playingByTeam(), totals));
+    const entered = rooms.join(name.name, team, { playerKey, touch: m.touch, hat: hatOf(playerKey) }, (msg) => ws.send(msg) !== 0);
     ws.data.room = entered.room;
     ws.data.entity = entered.entity;
     ws.data.name = name.name;

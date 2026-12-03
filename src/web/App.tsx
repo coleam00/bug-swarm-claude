@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { ERROR_NAME, type ErrorCode } from "../shared/arena/protocol";
 import { NAME_MAX, TEAMS, type Team } from "../server/rules";
 import { startBackdrop } from "./backdrop";
-import { fetchBest, fetchPlaying, fetchTeams, fetchTop, type Me, type TopRow } from "./api";
+import { fetchBest, fetchPlaying, fetchTeams, fetchTop, fetchWallet, unlock, type Me, type TopRow, type Wallet } from "./api";
 import { startArena, startWatch, type ArenaHandle, type ArenaPlayer, type LifeSummary, type WatchHandle } from "./arena/game";
 import type { WatchConnection } from "./arena/net";
 import { BANNER_S } from "./arena/queenhud";
 import { restartIn } from "./game/guard";
 import { HINT_MS, hintLines, takeHintLife } from "./hint";
-import { fmt, topLine } from "./over";
+import { HAT_BUTTON, coinsLine, fmt, hatOffer, topLine } from "./over";
+import { HAT } from "../shared/coins";
+import { ensureCredential } from "./session";
 import { loadPlayer, setPlayerName, setPlayerTeam, takeRefusedName, takeUpdateReload, type Player } from "./player";
 import {
   changeName,
@@ -67,12 +69,13 @@ export function App() {
   const adopt = useRef<WatchConnection | null>(null);
   // The team reveal (#131): per Play press only, so a reconnect or an update reload never shows it.
   const [reveal, setReveal] = useState<{ ms: number; n: number } | null>(null);
+  // The player's credential (session.ts), asked for as the page opens so the first hello rarely waits on it.
+  useEffect(() => void ensureCredential(), []);
 
   if (phase === "arena" && player.name !== null) {
     return (
       <>
         <Arena
-          id={player.id}
           name={player.name}
           team={player.team}
           adopt={adopt}
@@ -401,7 +404,7 @@ type Ended = { life: LifeSummary; at: number; n: number };
 function Arena(
   props: ArenaPlayer & { adopt: MutableRefObject<WatchConnection | null>; onRefused: (code: ErrorCode) => void; onTeam: (team: Team) => void },
 ) {
-  const { id, name, team, adopt } = props;
+  const { name, team, adopt } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const handle = useRef<ArenaHandle | null>(null);
   const latest = useRef(props);
@@ -425,7 +428,7 @@ function Arena(
     const adopted = adopt.current;
     adopt.current = null;
     // The team the page joins with, read once: storing the welcome's team (onTeam) must not rejoin.
-    const running = startArena(canvas.current!, { id, name, team: latest.current.team }, {
+    const running = startArena(canvas.current!, { name, team: latest.current.team }, {
       status: setStatus,
       team: (t) => latest.current.onTeam(t),
       refused: (code) => latest.current.onRefused(code),
@@ -449,7 +452,7 @@ function Arena(
       running.stop();
       handle.current = null;
     };
-  }, [id, name, adopt, showGold]);
+  }, [name, adopt, showGold]);
 
   return (
     <>
@@ -468,20 +471,23 @@ function Arena(
         </ul>
       )}
       {gold && ended && <GoldenLineView key={gold.n} line={gold} />}
-      {ended && <LifeOver key={ended.n} ended={ended} playerId={id} team={team} onAgain={() => handle.current?.respawn()} />}
+      {ended && <LifeOver key={ended.n} ended={ended} team={team} onAgain={() => handle.current?.respawn()} />}
     </>
   );
 }
 
 /**
  * The life-over screen, over the dimmed arena that keeps playing: the life's score, kills, the
- * best, where that stands on the top 10, the Tabs vs Spaces totals, the top 10 itself and a big
- * "Play again". Everything but the life's own numbers is what the server returned (best, rank,
+ * best, the bug coin balance, where that stands on the top 10, the Tabs vs Spaces totals, the top 10 itself and a big
+ * "Play again". Everything but the life's own numbers is what the server returned (best, coins, rank,
  * rows and totals), polled while it shows. A tap or click anywhere on it, Enter or Space play
  * again once RESTART_DELAY_MS has passed; until then "Play again" is hidden (its space kept).
  */
-function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: string; team: Team | null; onAgain: () => void }) {
+function LifeOver({ ended, team, onAgain }: { ended: Ended; team: Team | null; onAgain: () => void }) {
   const [best, setBest] = useState<number | null | "loading" | "failed">("loading");
+  // The bug coin wallet, by the credential (never an id), and the hat button's state.
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [buying, setBuying] = useState(false);
   const [top, setTop] = useState<{ top: TopRow[]; me: Me | null } | "loading" | "failed">("loading");
   const [teams, setTeams] = useState<Record<Team, number> | "loading" | "failed">("loading");
   const [ready, setReady] = useState(false);
@@ -493,8 +499,11 @@ function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: 
     const read = () => {
       const keep = !first;
       first = false;
+      // Read per poll: the player's id is the one in their credential, which can arrive after the arena opened.
+      const { id: playerId, credential } = loadPlayer();
       void fetchBest(playerId).then((b) => (b !== "failed" || !keep) && setBest(b));
       void fetchTop(playerId).then((t) => (t !== "failed" || !keep) && setTop(t));
+      if (credential !== null) void fetchWallet(credential).then((w) => typeof w === "object" && setWallet(w));
       void fetchTeams().then((t) => (t !== "failed" || !keep) && setTeams(t));
     };
     const firstRead = setTimeout(read, FIRST_READ_MS);
@@ -503,7 +512,18 @@ function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: 
       clearTimeout(firstRead);
       clearInterval(poll);
     };
-  }, [playerId]);
+  }, []);
+
+  // The hat: one press spends the coins on the server; what shows after is the wallet it returned.
+  const buyHat = () => {
+    const { credential } = loadPlayer();
+    if (buying || credential === null) return;
+    setBuying(true);
+    void unlock(credential, HAT)
+      .then((r) => typeof r === "object" && setWallet(r.wallet))
+      .finally(() => setBuying(false));
+  };
+  const hat = hatOffer(wallet);
 
   const again = useRef(onAgain);
   again.current = onAgain;
@@ -516,6 +536,8 @@ function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: 
     const timer = setTimeout(() => setReady(true), restartIn(at, performance.now()));
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Enter" && e.code !== "NumpadEnter" && e.code !== "Space") return;
+      // On the hat button, Enter and Space press it, never play again.
+      if (e.target instanceof Element && e.target.closest(".over-hat")) return;
       e.preventDefault(); // Space would scroll, Enter would also click a focused button
       if (!e.repeat) tryAgain();
     };
@@ -542,8 +564,19 @@ function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: 
         <p className="over-line">
           {fmt(kills)} {kills === 1 ? "kill" : "kills"}
           {best !== "failed" && <> · Best {best === "loading" ? "..." : best === null ? "-" : fmt(best)}</>}
+          {wallet && <> · {coinsLine(wallet.coins)}</>}
         </p>
         {rank && <p className="over-rank">{rank}</p>}
+        {hat === "buy" && (
+          // Its own press: never the screen's tap that plays again.
+          <button type="button" className="over-hat" disabled={buying} onClick={(e) => {
+            e.stopPropagation();
+            buyHat();
+          }}>
+            {HAT_BUTTON}
+          </button>
+        )}
+        {hat === "owned" && <p className="over-hat-on">Hat on</p>}
         {teams !== "failed" && <Race teams={teams} mine={team} />}
         {/* Hidden, not absent, until playing again is possible, so the layout doesn't move. */}
         <button type="button" className="over-again" style={{ visibility: ready ? "visible" : "hidden" }}>

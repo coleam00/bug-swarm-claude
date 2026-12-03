@@ -31,6 +31,7 @@ import {
   ERROR_LIMIT,
   ERROR_NAME,
   ERROR_RESTARTING,
+  ERROR_SESSION,
   ERROR_TEAM,
   ERROR_VERSION,
   WELCOME,
@@ -78,7 +79,12 @@ export function socketUrl(loc: { protocol: string; host: string }): string {
   return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/ws`;
 }
 
-export type Hello = { name: string; team: string; player: string; touch: () => boolean };
+/**
+ * Who joins. `credential` gives the player's signed credential (session.ts ensureCredential), or
+ * null when it can't be had now: the socket then closes and rejoins with backoff. `renew` is called
+ * when the server refuses it (`session`): the next hello asks for a new one.
+ */
+export type Hello = { name: string; team: string; credential: () => Promise<string | null>; renew: () => void; touch: () => boolean };
 
 export type Connection = {
   /** Sends if the socket is open; otherwise drops it (inputs are worthless late). */
@@ -157,8 +163,13 @@ function connect(mode: Mode, url?: string): WatchConnection {
 
   const sayHello = (socket: WebSocket) => {
     const h = mode.hello;
-    if (h) socket.send(encodeHello(PROTOCOL_VERSION, h.name, h.team, h.player, h.touch(), firstBuild ?? ""));
-    else socket.send(encodeWatch(PROTOCOL_VERSION));
+    if (!h) return socket.send(encodeWatch(PROTOCOL_VERSION));
+    void h.credential().then((credential) => {
+      // Closed or replaced while the credential came: never say hello on it.
+      if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      if (credential === null) return socket.close();
+      socket.send(encodeHello(PROTOCOL_VERSION, h.name, h.team, credential, h.touch(), firstBuild ?? ""));
+    });
   };
 
   /** The server runs another build: stop here and hand over to `newBuild`. */
@@ -239,6 +250,9 @@ function connect(mode: Mode, url?: string): WatchConnection {
         // A rejoin to a server that no longer speaks this page's protocol: a redeploy. (On the very
         // first connect it stays final below, so a stale cache can't loop on reloads.)
         return outdated(on, socket, "");
+      } else if (m.t === ERROR && m.code === ERROR_SESSION) {
+        // A credential this server didn't sign (its key was reset): a new one, then the close rejoins with it.
+        mode.hello?.renew();
       } else if (m.t === ERROR && refusalStatus(m.code) !== null) {
         // The server's limits: say so, and keep saying it through the close and the retries.
         refusal = refusalStatus(m.code);

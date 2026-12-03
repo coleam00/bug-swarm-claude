@@ -10,6 +10,7 @@ import { ERROR, ERROR_VERSION, type ServerMessage, type Welcome } from "../../sh
 import { connectArena, type Connection } from "../../web/arena/net";
 import { computeStats, openDb, playerBest } from "../db";
 import { startServer, type RunningServer } from "../serve";
+import { credentialFor, credentialKey } from "../session";
 
 const TIMEOUT = 15_000;
 const KEY = "c".repeat(32);
@@ -68,7 +69,7 @@ function joinArena(url: string) {
   const newBuilds: string[] = [];
   const messages: ServerMessage[] = [];
   conn = connectArena(
-    { name: "Redeployed", team: "tabs", player: KEY, touch: () => false },
+    { name: "Redeployed", team: "tabs", credential: async () => credentialFor(credentialKey(db), KEY), renew: () => {}, touch: () => false },
     {
       message: (m) => {
         messages.push(m);

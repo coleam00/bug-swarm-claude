@@ -7,6 +7,7 @@ import { TOP_CACHE_MS, createApp } from "./app";
 import type { LiveArenas } from "./arena/rooms";
 import { findPlayer, hideName, openDb, playerBest, recordRunEnded, recordRunStarted, upsertPlayer } from "./db";
 import { writeLife } from "./arena/lives";
+import { createSessions, credentialFor } from "./session";
 import { ROBOT_RIM } from "../web/game/look";
 import { TEAMS, type Team } from "./rules";
 
@@ -492,5 +493,87 @@ describe("icons and link preview", () => {
     const og = new Uint8Array(await (await app().request("/og.png")).arrayBuffer());
     expect([...og.subarray(0, 8)]).toEqual(PNG_SIGNATURE);
     expect(pngSize(og)).toEqual([1200, 630]);
+  });
+});
+
+describe("player sessions and bug coins", () => {
+  const key = Buffer.alloc(32, 7);
+  const sessions = createSessions(key);
+  const ID = "0123456789abcdef0123456789abcdef";
+  const CRED = credentialFor(key, ID);
+  const coinApp = (onUnlock: (id: string, item: string) => void = () => {}) => createApp(db, { now: () => clock, sessions, onUnlock });
+  const auth = (cred: string) => ({ authorization: `Bearer ${cred}` });
+  const coins = async (a: App, headers: Record<string, string> = auth(CRED)) => {
+    const res = await a.request("/api/me/coins", { headers });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const unlock = async (a: App, body: string, headers: Record<string, string> = auth(CRED)) => {
+    const res = await a.request("/api/me/unlock", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const HAT_BODY = JSON.stringify({ item: "hat" });
+  const life = (kills: number, id = ID) => {
+    const runId = startRun(app(), id, "Robo", TABS);
+    endRun(runId, kills * 10, kills, 30);
+  };
+
+  test("POST /api/session mints a new player each time, with a credential this server verifies", async () => {
+    const a = coinApp();
+    const issue = async () => (await (await a.request("/api/session", { method: "POST" })).json()) as { player: string; credential: string };
+    const one = await issue();
+    const two = await issue();
+    expect(one.player).toMatch(/^[0-9a-f]{32}$/);
+    expect(two.player).not.toBe(one.player);
+    expect(sessions.verify(one.credential)).toBe(one.player);
+    // Another server's key (or none of ours) proves nothing.
+    expect(createSessions(Buffer.alloc(32, 8)).verify(one.credential)).toBeNull();
+  });
+
+  test("the wallet is the credential's player's: their saved lives' kills", async () => {
+    const a = coinApp();
+    expect(await coins(a)).toEqual({ status: 200, body: { coins: 0, unlocks: [] } });
+    life(20);
+    life(25);
+    life(99, "fedcba9876543210fedcba9876543210"); // someone else's
+    expect(await coins(a)).toEqual({ status: 200, body: { coins: 45, unlocks: [] } });
+  });
+
+  test("no credential, a forged one, or another player's id with a signature that isn't for it: 401, and nothing is spent", async () => {
+    const a = coinApp();
+    life(100);
+    const victim = credentialFor(key, ID);
+    const forged = `${ID}.${"A".repeat(43)}`;
+    const swapped = `${ID}.${credentialFor(key, "fedcba9876543210fedcba9876543210").split(".")[1]}`;
+    const otherKey = credentialFor(Buffer.alloc(32, 9), ID);
+    for (const headers of [{}, auth(forged), auth(swapped), auth(otherKey), auth(ID), { authorization: victim }]) {
+      expect(await coins(a, headers)).toEqual({ status: 401, body: { error: "session" } });
+      expect(await unlock(a, HAT_BODY, headers)).toEqual({ status: 401, body: { error: "session" } });
+    }
+    // The old id-keyed routes are gone: an id in the URL or the body reaches no wallet.
+    expect((await a.request(`/api/players/${ID}/coins`)).status).toBe(404);
+    expect((await a.request("/api/unlock", { method: "POST", body: JSON.stringify({ player: ID, item: "hat" }) })).status).toBe(404);
+    expect(await coins(a)).toEqual({ status: 200, body: { coins: 100, unlocks: [] } });
+  });
+
+  test("spending 50 coins unlocks the hat once and tells the arenas; short or owned is a 409 that spends nothing", async () => {
+    const told: [string, string][] = [];
+    const a = coinApp((id, item) => void told.push([id, item]));
+    life(45);
+    expect(await unlock(a, HAT_BODY)).toEqual({ status: 409, body: { error: "coins", coins: 45, unlocks: [] } });
+    life(10);
+    expect(await unlock(a, HAT_BODY)).toEqual({ status: 200, body: { coins: 5, unlocks: ["hat"] } });
+    life(60);
+    expect(await unlock(a, HAT_BODY)).toEqual({ status: 409, body: { error: "owned", coins: 65, unlocks: ["hat"] } });
+    expect(await coins(a)).toEqual({ status: 200, body: { coins: 65, unlocks: ["hat"] } });
+    expect(told).toEqual([[ID, "hat"]]);
+  });
+
+  test("an unknown item or a body that isn't JSON is a 400", async () => {
+    const a = coinApp();
+    life(100);
+    expect(await unlock(a, JSON.stringify({ item: "crown" }))).toEqual({ status: 400, body: { error: "item" } });
+    expect(await unlock(a, JSON.stringify({ item: "toString" }))).toEqual({ status: 400, body: { error: "item" } });
+    expect(await unlock(a, "not json")).toEqual({ status: 400, body: { error: "item" } });
+    expect(await coins(a)).toEqual({ status: 200, body: { coins: 100, unlocks: [] } });
   });
 });

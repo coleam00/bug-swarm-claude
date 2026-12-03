@@ -43,7 +43,7 @@ test("a limit refusal stays on screen through the server's close, and the page r
   });
   const statuses: (string | null)[] = [];
   const conn = connectArena(
-    { name: "Ada", team: "tabs", player: "0".repeat(32), touch: () => false },
+    { name: "Ada", team: "tabs", credential: async () => `${"0".repeat(32)}.${"A".repeat(43)}`, renew: () => {}, touch: () => false },
     { message: () => {}, status: (s) => statuses.push(s), refused: () => {}, newBuild: () => {} },
     `ws://127.0.0.1:${server.port}/ws`,
   );
@@ -55,6 +55,52 @@ test("a limit refusal stays on screen through the server's close, and the page r
     // After the first status, every one is the refusal: the close and the retry never replace it.
     expect(statuses.length).toBeGreaterThan(1);
     expect(statuses.slice(1).every((s) => s === limit)).toBe(true);
+  } finally {
+    conn.close();
+    await server.stop(true);
+  }
+});
+
+test("a credential the server refuses (session) is renewed once, and the rejoin's hello carries the new one", async () => {
+  const OLD = `${"0".repeat(32)}.${"A".repeat(43)}`;
+  const NEW = `${"1".repeat(32)}.${"B".repeat(43)}`;
+  const players: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 426 })),
+    websocket: {
+      message(ws, raw) {
+        const player = (JSON.parse(String(raw)) as { player: string }).player;
+        players.push(player);
+        if (player === OLD) {
+          ws.send(JSON.stringify({ t: "error", code: "session" }));
+          ws.close(1008, "session");
+        }
+      },
+    },
+  });
+  let current = OLD;
+  let renewed = 0;
+  const conn = connectArena(
+    {
+      name: "Ada",
+      team: "tabs",
+      credential: async () => current,
+      renew: () => {
+        renewed++;
+        current = NEW;
+      },
+      touch: () => false,
+    },
+    { message: () => {}, status: () => {}, refused: () => {}, newBuild: () => {} },
+    `ws://127.0.0.1:${server.port}/ws`,
+  );
+  try {
+    const deadline = Date.now() + 5000;
+    while (players.length < 2 && Date.now() < deadline) await Bun.sleep(10);
+    expect(players).toEqual([OLD, NEW]);
+    expect(renewed).toBe(1);
   } finally {
     conn.close();
     await server.stop(true);

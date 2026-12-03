@@ -6,6 +6,8 @@ import {
   EVENT_KINDS,
   GOLDEN,
   GRENADE,
+  HAT_ON,
+  HELLO_NAME_MAX,
   QUEEN,
   SERVER_TYPES,
   type ArenaEvent,
@@ -18,7 +20,8 @@ import {
   utf8Bytes,
 } from "./protocol";
 
-const PLAYER = "0123456789abcdef0123456789abcdef";
+/** A credential's shape (v16): a 32-hex id, a dot, a 43-character base64url signature. */
+const PLAYER = `0123456789abcdef0123456789abcdef.${"Ab0_-".repeat(8)}abc`;
 const hello = { t: "hello", v: 1, name: "Robo", team: "tabs", player: PLAYER, touch: false, build: "" };
 const input = { t: "input", seq: 5, mx: 0.5, my: -1, aim: 1.25, fire: false, dash: true, grenade: false };
 const s = (m: unknown) => JSON.stringify(m);
@@ -126,6 +129,10 @@ describe("parseClientMessage", () => {
     expect(parseClientMessage(s({ ...hello, name: "a".repeat(64) }))).not.toBeNull();
     expect(parseClientMessage(s({ ...hello, player: "nope" }))).toBeNull();
     expect(parseClientMessage(s({ ...hello, player: PLAYER.toUpperCase() }))).toBeNull();
+    // A bare id (before v16) or a signature of the wrong length is no credential.
+    expect(parseClientMessage(s({ ...hello, player: PLAYER.split(".")[0] }))).toBeNull();
+    expect(parseClientMessage(s({ ...hello, player: `${PLAYER}A` }))).toBeNull();
+    expect(parseClientMessage(s({ ...hello, player: PLAYER.replace("_", "=") }))).toBeNull();
   });
 
   test("binary frames are dropped", () => {
@@ -173,8 +180,23 @@ describe("server messages", () => {
   test("v14: a `grenade` event (#130) names the thrower and its flight, and is the last event kind", () => {
     const ev: ArenaEvent = { t: EVENT, kind: GRENADE, id: 3, gr: [100.5, 200, 420.5, 200, 77] };
     expect(parseServerMessage(JSON.stringify(ev))).toEqual(ev);
-    expect(EVENT_KINDS.at(-1)).toBe("grenade");
+    expect(EVENT_KINDS.indexOf("grenade")).toBe(9);
     expect(EVENT_KINDS.indexOf("queen")).toBe(7);
     expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(14);
+  });
+
+  test("v16: a `hat` event names who just put the bug coin hat on, and is the last event kind; a join and the roster may carry hat 1", () => {
+    const ev: ArenaEvent = { t: EVENT, kind: HAT_ON, id: 4 };
+    expect(parseServerMessage(JSON.stringify(ev))).toEqual(ev);
+    const join: ArenaEvent = { t: EVENT, kind: "join", id: 5, name: "Hatter", team: "tabs", hat: 1 };
+    expect(parseServerMessage(JSON.stringify(join))).toEqual(join);
+    expect(EVENT_KINDS.at(-1)).toBe("hat");
+    expect(PROTOCOL_VERSION).toBe(16);
+  });
+
+  test("v16: a hello's credential fits the client message cap with room to spare", () => {
+    const longest = encodeHello(PROTOCOL_VERSION, "x".repeat(HELLO_NAME_MAX), "spaces", PLAYER, true, "b".repeat(HELLO_NAME_MAX));
+    expect(utf8Bytes(longest)).toBeLessThan(MAX_CLIENT_MESSAGE_BYTES / 2);
+    expect(parseClientMessage(longest)).not.toBeNull();
   });
 });

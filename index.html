@@ -138,6 +138,12 @@
       .over-again { margin-top: 6px; min-height: 60px; min-width: 220px; padding: 10px 32px; font: inherit; font-size: 26px; font-weight: 800;
         border: 0; border-radius: 12px; background: #22d3ee; color: #05070d; cursor: pointer; }
       .over-again:focus-visible { outline: 3px solid #f8fafc; outline-offset: 2px; }
+      /* The bug coin hat: a smaller gold button, at least 44 px tall, only while the wallet covers it. */
+      .over-hat { min-height: 44px; padding: 6px 20px; font: inherit; font-size: 17px; font-weight: 700; border: 2px solid #fbbf24;
+        border-radius: 10px; background: rgba(251, 191, 36, 0.14); color: #fde68a; cursor: pointer; }
+      .over-hat:focus-visible { outline: 3px solid #f8fafc; outline-offset: 2px; }
+      .over-hat:disabled { opacity: 0.6; cursor: default; }
+      .over-hat-on { font-size: 16px; font-weight: 700; color: #fde68a; }
       /* Tabs vs Spaces: one line of totals over a thin bar split by them. */
       .over-race { width: min(100%, 360px); display: flex; flex-direction: column; gap: 4px; }
       .over .over-race p { display: flex; justify-content: space-between; gap: 12px; font-size: 16px; line-height: 1.2; }
@@ -161,6 +167,7 @@
         .over .over-race p { font-size: 14px; }
         .over-race-bar { height: 6px; }
         .over-again { min-height: 52px; font-size: 22px; padding: 8px 28px; }
+        .over-hat { font-size: 15px; padding: 4px 16px; }
         .over-board { flex: 1 1 0; font-size: 16px; }
         .over h2 { font-size: 18px; margin-bottom: 2px; }
         .over ol { line-height: 1.2; }

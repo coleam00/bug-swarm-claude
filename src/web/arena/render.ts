@@ -61,6 +61,7 @@ import {
   VIGNETTE,
 } from "../game/look";
 import { ROBOT_MARK_HALF, ROBOT_SPRITE_HALF, buildBugLookSprites, buildGlow, buildRobot, floorTile, robotMarkSprite } from "../game/sprites";
+import { drawHat } from "./draw/hat";
 import { STICK_RANGE, stickKnob, type Stick } from "../game/stick";
 import { TEAM_LOOK } from "../teams";
 import type { Camera } from "./camera";
@@ -314,6 +315,8 @@ export type Robot = {
   bot: boolean;
   tag: TagBox;
   fx: number;
+  /** Wears the hat they unlocked with bug coins (the roster, a join or a `hat` event, v16). */
+  hat: boolean;
 };
 
 /** The pickups on the floor to draw this frame, world units, filled by game.ts: kind (an index in PICKUP_IDS) and seconds left. */
@@ -689,6 +692,8 @@ export function createArenaRenderer(ctx: CanvasRenderingContext2D) {
     const hot = PLAYER_RADIUS * 0.45;
     ctx.drawImage(white!, r.x - hot, r.y - hot, hot * 2, hot * 2);
     ctx.globalCompositeOperation = "source-over";
+    // The bug coin hat, upright on top, faded with the body when cloaked.
+    if (r.hat) drawHat(ctx, r.x, r.y);
     ctx.globalAlpha = 1;
   }
 

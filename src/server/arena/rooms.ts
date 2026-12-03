@@ -192,6 +192,11 @@ export class Rooms {
     return { room: room.id, entity: player.id, welcome: this.welcome(room, player.id) };
   }
 
+  /** A player unlocked the hat (app.ts onUnlock): wherever they play, they wear it now. */
+  hatOn(playerKey: string): void {
+    for (const { room } of this.rooms.values()) room.hatOn(playerKey);
+  }
+
   /** Takes a player out; everyone left gets a leave event. The arena closes once nobody plays in or watches it. */
   leave(roomId: number, entity: number): void {
     const entry = this.rooms.get(roomId);

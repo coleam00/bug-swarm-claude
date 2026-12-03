@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { TEAMS, isShownName, isTeam, nameKey, type Team } from "./rules";
+import { COINS_PER_KILL, UNLOCK_COSTS, isUnlockItem, type UnlockItem } from "../shared/coins";
 
 // Every event the app records, named once. The server writes them and `bun run stats` reads them,
 // so both import this list instead of typing the strings. A run is a run_started and, if it
@@ -9,6 +10,11 @@ import { TEAMS, isShownName, isTeam, nameKey, type Team } from "./rules";
 export const EVENT_TYPES = ["run_started", "run_ended"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 export const [RUN_STARTED, RUN_ENDED] = EVENT_TYPES;
+
+// Bug coins (owner ruling, 2026-12-02; the names and prices are in shared/coins.ts). The balance
+// is never stored: it is the saved lives' kills (squashes) minus what the player's unlocks cost,
+// so it cannot drift from the runs, and a reset that deletes the runs deletes the unlocks too.
+export { COINS_PER_KILL, HAT, UNLOCK_COSTS, UNLOCK_ITEMS, isUnlockItem, type UnlockItem } from "../shared/coins";
 
 // The two teams. They live in rules.ts, which the browser imports too; server code finds them here.
 export { TEAMS, type Team } from "./rules";
@@ -58,6 +64,20 @@ export function openDb(path: string): Database {
     name TEXT NOT NULL,
     team TEXT,
     created_at TEXT NOT NULL
+  );`);
+  // What each player has unlocked with coins, and what it cost then: one row per player and item.
+  db.exec(`CREATE TABLE IF NOT EXISTS unlocks (
+    player_id TEXT NOT NULL,
+    item TEXT NOT NULL,
+    cost INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (player_id, item)
+  );`);
+  // Keys the server makes for itself on first open (session.ts: the player credentials' signing
+  // key). Kept here so they survive redeploys on the volume; a reset never touches them.
+  db.exec(`CREATE TABLE IF NOT EXISTS server_secrets (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
   );`);
   db.exec(`CREATE TABLE IF NOT EXISTS hidden_names (
     name_key TEXT PRIMARY KEY,
@@ -305,6 +325,36 @@ export function playerBest(db: Database, playerId: string): number | null {
   return row?.best ?? null;
 }
 
+export type Wallet = { coins: number; unlocks: UnlockItem[] };
+
+/** A player's coin balance (their saved lives' kills, minus what they spent) and what they unlocked. 0 and none for an unknown id. */
+export function playerWallet(db: Database, playerId: string): Wallet {
+  const earned = db
+    .query("SELECT COALESCE(SUM(squashes), 0) AS n FROM events WHERE type = ? AND player_id = ?")
+    .get(RUN_ENDED, playerId) as { n: number };
+  const rows = db.query("SELECT item, cost FROM unlocks WHERE player_id = ? ORDER BY at, item").all(playerId) as { item: string; cost: number }[];
+  const spent = rows.reduce((a, r) => a + r.cost, 0);
+  return { coins: earned.n * COINS_PER_KILL - spent, unlocks: rows.map((r) => r.item).filter(isUnlockItem) };
+}
+
+export type UnlockResult = { ok: true; wallet: Wallet } | { ok: false; reason: "owned" | "coins"; wallet: Wallet };
+
+/**
+ * Spends coins on an item, in one transaction: the balance is checked and the unlock written
+ * together, and the (player, item) key means an item is bought once, so a repeated or concurrent
+ * request never charges twice.
+ */
+export function unlockItem(db: Database, playerId: string, item: UnlockItem, at: Date): UnlockResult {
+  return db.transaction((): UnlockResult => {
+    const wallet = playerWallet(db, playerId);
+    if (wallet.unlocks.includes(item)) return { ok: false, reason: "owned", wallet };
+    const cost = UNLOCK_COSTS[item];
+    if (wallet.coins < cost) return { ok: false, reason: "coins", wallet };
+    db.query("INSERT INTO unlocks (player_id, item, cost, at) VALUES (?, ?, ?, ?)").run(playerId, item, cost, at.toISOString());
+    return { ok: true, wallet: playerWallet(db, playerId) };
+  })();
+}
+
 /**
  * Hides a name (any case) from the top 10 and the team totals, including from players who take it later.
  * Returns the key and how many players have that name now, so the caller can say when a
@@ -318,7 +368,7 @@ export function hideName(db: Database, name: string, at: Date): { key: string; p
 }
 
 /**
- * Deletes every run (its run events) and every player, in one transaction, for a clean board
+ * Deletes every run (its run events), every player and every coin unlock, in one transaction, for a clean board
  * before the stream (`bun run reset`). Hidden names stay: moderation survives a wipe. Tables
  * and the file stay too, since a running server holds them open. Returns what was deleted.
  */
@@ -330,6 +380,8 @@ export function resetData(db: Database): { runs: number; players: number } {
       .get(...EVENT_TYPES) as { n: number };
     db.query(`DELETE FROM events WHERE type IN (${marks})`).run(...EVENT_TYPES);
     const players = db.query("DELETE FROM players").run();
+    // Coins are earned from the runs just deleted, so what they bought goes too.
+    db.query("DELETE FROM unlocks").run();
     return { runs: runs.n, players: players.changes };
   })();
 }

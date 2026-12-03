@@ -25,6 +25,7 @@ import {
   secondHalfKbps,
   stepWander,
   wsUrl,
+  fetchCredential,
 } from "./bots-lib";
 
 describe("parseBotsArgs", () => {
@@ -306,4 +307,18 @@ describe("the budget gate (#89)", () => {
     expect(text).toContain("budget: 0 errors: pass");
     expect(text).toContain("verdict: MISS (a player received 45.0 KB/s, over 40 KB/s)");
   });
+});
+
+test("fetchCredential asks the server for a new player and returns its credential; anything else throws", async () => {
+  const cred = `${"ab".repeat(16)}.${"x".repeat(43)}`;
+  let asked = null as [string, string | undefined] | null;
+  const reply = (status: number, body: unknown) =>
+    (async (url: string, init?: RequestInit) => {
+      asked = [url, init?.method];
+      return new Response(JSON.stringify(body), { status });
+    }) as unknown as typeof fetch;
+  expect(await fetchCredential("http://127.0.0.1:3000/", reply(200, { player: "ab".repeat(16), credential: cred }))).toBe(cred);
+  expect(asked).toEqual(["http://127.0.0.1:3000/api/session", "POST"]);
+  await expect(fetchCredential("http://x", reply(200, { credential: "made-up" }))).rejects.toThrow("/api/session");
+  await expect(fetchCredential("http://x", reply(500, {}))).rejects.toThrow("HTTP 500");
 });
