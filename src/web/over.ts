@@ -23,3 +23,8 @@ export function topLine(me: Me | null, top: readonly TopRow[], best: number | nu
   const points = Math.max(1, tenth.score - best + 1);
   return `${fmt(points)} point${points === 1 ? "" : "s"} to reach the top 10`;
 }
+
+/** The bug coin balance as the life-over screen shows it: "1,234 coins". */
+export function coinLine(coins: number): string {
+  return `${fmt(coins)} ${coins === 1 ? "coin" : "coins"}`;
+}

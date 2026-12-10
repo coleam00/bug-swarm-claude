@@ -5,11 +5,15 @@ import { basename, join, relative } from "node:path";
 import { Database } from "bun:sqlite";
 import { hideCommand, resetCommand, statsCommand } from "../../scripts/admin-lib";
 import {
+  COSMETIC_COST,
+  HAT,
   TEAMS,
+  coinBalance,
   computeStats,
   hideName,
   openDb,
   playerBest,
+  playerUnlocks,
   rankOf,
   ranking,
   topFor,
@@ -18,6 +22,7 @@ import {
   resetData,
   teamTotals,
   topTen,
+  unlockCosmetic,
   upsertPlayer,
   type RankEntry,
   type Team,
@@ -196,6 +201,49 @@ test("resetData deletes every run and player and keeps hidden names", () => {
   expect(countRows("players")).toBe(0);
   expect(countRows("hidden_names")).toBe(1);
   expect(resetData(db)).toEqual({ runs: 0, players: 0 });
+});
+
+describe("bug coins", () => {
+  const at = new Date("2026-11-28T15:00:00.000Z");
+  let n = 0;
+  const life = (playerId: string, kills: number) => {
+    const runId = `coin-run-${n++}`;
+    upsertPlayer(db, playerId, "Robo", "tabs", at);
+    recordRunStarted(db, runId, playerId, at, "tabs");
+    recordRunEnded(db, { runId, playerId, score: kills * 10, squashes: kills, seconds: 60, touch: false, upgrades: [], team: "tabs" }, at);
+  };
+
+  test("1 coin per kill across a player's saved lives; 0 for an unknown player", () => {
+    expect(coinBalance(db, "player-0001")).toBe(0);
+    life("player-0001", 30);
+    life("player-0001", 12);
+    life("player-0002", 99);
+    expect(coinBalance(db, "player-0001")).toBe(42);
+    // An abandoned run (no run_ended) earns nothing.
+    recordRunStarted(db, "coin-run-open", "player-0001", at, "tabs");
+    expect(coinBalance(db, "player-0001")).toBe(42);
+  });
+
+  test("the hat costs 50, is bought once, and needs the coins", () => {
+    expect(COSMETIC_COST[HAT]).toBe(50);
+    life("player-0001", 49);
+    expect(unlockCosmetic(db, "player-0001", HAT, at)).toEqual({ ok: false, reason: "short", coins: 49, unlocks: [] });
+    life("player-0001", 11);
+    expect(unlockCosmetic(db, "player-0001", HAT, at)).toEqual({ ok: true, coins: 10, unlocks: [HAT] });
+    expect(coinBalance(db, "player-0001")).toBe(10);
+    expect(playerUnlocks(db, "player-0001")).toEqual([HAT]);
+    life("player-0001", 100);
+    expect(unlockCosmetic(db, "player-0001", HAT, at)).toEqual({ ok: false, reason: "owned", coins: 110, unlocks: [HAT] });
+    expect(coinBalance(db, "player-0001")).toBe(110);
+  });
+
+  test("resetData clears unlocks with the runs", () => {
+    life("player-0001", 60);
+    unlockCosmetic(db, "player-0001", HAT, at);
+    resetData(db);
+    expect(countRows("unlocks")).toBe(0);
+    expect(coinBalance(db, "player-0001")).toBe(0);
+  });
 });
 
 test("reset command without --yes says what it would do and deletes nothing", () => {

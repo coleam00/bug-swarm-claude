@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { TopRow } from "./api";
-import { fmt, topLine } from "./over";
+import { coinLine, fmt, topLine } from "./over";
 
 const rows = (scores: number[]): TopRow[] => scores.map((score, i) => ({ name: `p${i}`, score }));
 const TEN = rows([5000, 4000, 3000, 2500, 2000, 1500, 1200, 1000, 900, 800]);
@@ -40,4 +40,10 @@ test("nothing without a rank or a best: hidden, no saved life yet, or the read f
 
 test("counts are written as the board writes them", () => {
   expect(fmt(466548)).toBe("466,548");
+});
+
+test("the coin balance: counted, with its plural", () => {
+  expect(coinLine(0)).toBe("0 coins");
+  expect(coinLine(1)).toBe("1 coin");
+  expect(coinLine(1234)).toBe("1,234 coins");
 });

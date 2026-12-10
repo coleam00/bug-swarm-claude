@@ -326,6 +326,7 @@ describe("top 10 and best", () => {
     await play(a, "player-0001", "Robo", 20);
     expect(await best("player-0001")).toEqual({ best: 40 });
   });
+
 });
 
 describe("team totals", () => {

@@ -59,6 +59,19 @@ export function openDb(path: string): Database {
     team TEXT,
     created_at TEXT NOT NULL
   );`);
+  // Cosmetics a player bought with bug coins (owner exception to "no saved progress", 12/10/2026).
+  // One row per player and item, so an item is bought once; `cost` is what it took off the balance.
+  db.exec(`CREATE TABLE IF NOT EXISTS unlocks (
+    player_id TEXT NOT NULL,
+    item TEXT NOT NULL,
+    cost INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (player_id, item)
+  );`);
+  // Signed sessions (session.ts): the signing secret, made once, and every player id a session was
+  // issued for, so no second browser can claim one. Both survive `bun run reset`.
+  db.exec("CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value BLOB NOT NULL);");
+  db.exec("CREATE TABLE IF NOT EXISTS player_claims (player_id TEXT PRIMARY KEY, at TEXT NOT NULL);");
   db.exec(`CREATE TABLE IF NOT EXISTS hidden_names (
     name_key TEXT PRIMARY KEY,
     at TEXT NOT NULL
@@ -306,6 +319,53 @@ export function playerBest(db: Database, playerId: string): number | null {
 }
 
 /**
+ * Bug coins (owner exception, 12/10/2026): a player earns 1 coin per bug killed in a saved life
+ * (the run's `squashes`), and spends them on cosmetics. Coins are earned in game, never bought.
+ */
+export const COSMETICS = ["hat"] as const;
+export type Cosmetic = (typeof COSMETICS)[number];
+export const [HAT] = COSMETICS;
+/** What each cosmetic costs, in coins. */
+export const COSMETIC_COST: Record<Cosmetic, number> = { hat: 50 };
+
+export const isCosmetic = (v: unknown): v is Cosmetic => typeof v === "string" && (COSMETICS as readonly string[]).includes(v);
+
+/** A player's coins: every kill of their saved lives, less what they spent. 0 for an unknown player. */
+export function coinBalance(db: Database, playerId: string): number {
+  const earned = db
+    .query("SELECT COALESCE(SUM(squashes), 0) AS n FROM events WHERE type = ? AND player_id = ?")
+    .get(RUN_ENDED, playerId) as { n: number };
+  const spent = db.query("SELECT COALESCE(SUM(cost), 0) AS n FROM unlocks WHERE player_id = ?").get(playerId) as { n: number };
+  return earned.n - spent.n;
+}
+
+/** The cosmetics a player has unlocked, in COSMETICS order. */
+export function playerUnlocks(db: Database, playerId: string): Cosmetic[] {
+  const have = new Set((db.query("SELECT item FROM unlocks WHERE player_id = ?").all(playerId) as { item: string }[]).map((r) => r.item));
+  return COSMETICS.filter((c) => have.has(c));
+}
+
+export type UnlockResult =
+  | { ok: true; coins: number; unlocks: Cosmetic[] }
+  | { ok: false; reason: "owned" | "short"; coins: number; unlocks: Cosmetic[] };
+
+/**
+ * Spends a cosmetic's cost to unlock it, in one transaction, so two requests at once can't both
+ * spend the same coins. Already owned, or too few coins: nothing changes.
+ */
+export function unlockCosmetic(db: Database, playerId: string, item: Cosmetic, at: Date): UnlockResult {
+  return db.transaction((): UnlockResult => {
+    const coins = coinBalance(db, playerId);
+    const unlocks = playerUnlocks(db, playerId);
+    if (unlocks.includes(item)) return { ok: false, reason: "owned", coins, unlocks };
+    const cost = COSMETIC_COST[item];
+    if (coins < cost) return { ok: false, reason: "short", coins, unlocks };
+    db.query("INSERT INTO unlocks (player_id, item, cost, at) VALUES (?, ?, ?, ?)").run(playerId, item, cost, at.toISOString());
+    return { ok: true, coins: coins - cost, unlocks: playerUnlocks(db, playerId) };
+  }).immediate();
+}
+
+/**
  * Hides a name (any case) from the top 10 and the team totals, including from players who take it later.
  * Returns the key and how many players have that name now, so the caller can say when a
  * hide reached nobody (a typo, say).
@@ -329,6 +389,8 @@ export function resetData(db: Database): { runs: number; players: number } {
       .query(`SELECT COUNT(DISTINCT run_id) AS n FROM events WHERE type IN (${marks})`)
       .get(...EVENT_TYPES) as { n: number };
     db.query(`DELETE FROM events WHERE type IN (${marks})`).run(...EVENT_TYPES);
+    // Coins come from runs, so a player's unlocks go with them.
+    db.query("DELETE FROM unlocks").run();
     const players = db.query("DELETE FROM players").run();
     return { runs: runs.n, players: players.changes };
   })();

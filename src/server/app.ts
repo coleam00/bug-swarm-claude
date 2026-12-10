@@ -6,6 +6,7 @@ import { findPlayer, hiddenKeys, playerBest, rankOf, ranking, teamTotals, topFor
 import { ASSET_PATHS, asset } from "./art";
 import { isShownName, type Team } from "./rules";
 import { clientKey, mountAdminRoutes } from "./admin";
+import { mountSessionRoutes } from "./session";
 import type { LiveArenas } from "./arena/rooms";
 
 /** Hundreds of clients polling the top 10 and their rank cost one ranking query a second. */
@@ -28,7 +29,7 @@ export type AppOptions = {
   clientKey?: (c: Context) => string;
 };
 
-// The API: reads only, but for the owner's token-gated /api/admin/* (admin.ts). Arena lives are saved by the server itself (arena/lives.ts), so the top 10,
+// The API: reads only, but for the owner's token-gated /api/admin/* (admin.ts) and a player's session and cosmetic unlock (session.ts). Arena lives are saved by the server itself (arena/lives.ts), so the top 10,
 // best, team totals and the board read what it saved. /health answers once the app can serve.
 // The icons and the link preview sit at the root, where browsers and crawlers look for them.
 export function createApp(db: Database, opts: AppOptions = {}): Hono {
@@ -49,11 +50,10 @@ export function createApp(db: Database, opts: AppOptions = {}): Hono {
   }
   app.use("/api/*", bodyLimit({ maxSize: MAX_BODY_BYTES }));
   // The owner's stats, hide and reset (#110), off unless a token is set. Never linked from the game.
-  mountAdminRoutes(app, db, {
-    token: opts.adminToken ?? null,
-    now,
-    clientKey: opts.clientKey ?? ((c) => clientKey((name) => c.req.header(name), () => undefined)),
-  });
+  const keyOf = opts.clientKey ?? ((c: Context) => clientKey((name) => c.req.header(name), () => undefined));
+  mountAdminRoutes(app, db, { token: opts.adminToken ?? null, now, clientKey: keyOf });
+  // Bug coins act only for the player of a signed session cookie, never an id the request names.
+  mountSessionRoutes(app, db, { now, clientKey: keyOf });
 
   // One ranking a second feeds the top 10, the board and every player's rank, so they agree.
   const cachedRanking = () => {

@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { ERROR_NAME, type ErrorCode } from "../shared/arena/protocol";
 import { NAME_MAX, TEAMS, type Team } from "../server/rules";
 import { startBackdrop } from "./backdrop";
-import { fetchBest, fetchPlaying, fetchTeams, fetchTop, type Me, type TopRow } from "./api";
+import { fetchBest, fetchCoins, fetchPlaying, startSession, fetchTeams, fetchTop, type Me, type TopRow } from "./api";
 import { startArena, startWatch, type ArenaHandle, type ArenaPlayer, type LifeSummary, type WatchHandle } from "./arena/game";
 import type { WatchConnection } from "./arena/net";
 import { BANNER_S } from "./arena/queenhud";
 import { restartIn } from "./game/guard";
 import { HINT_MS, hintLines, takeHintLife } from "./hint";
-import { fmt, topLine } from "./over";
-import { loadPlayer, setPlayerName, setPlayerTeam, takeRefusedName, takeUpdateReload, type Player } from "./player";
+import { coinLine, fmt, topLine } from "./over";
+import { loadPlayer, setPlayerId, setPlayerName, setPlayerTeam, takeRefusedName, takeUpdateReload, type Player } from "./player";
 import {
   changeName,
   nameMessage,
@@ -67,6 +67,14 @@ export function App() {
   const adopt = useRef<WatchConnection | null>(null);
   // The team reveal (#131): per Play press only, so a reconnect or an update reload never shows it.
   const [reveal, setReveal] = useState<{ ms: number; n: number } | null>(null);
+
+  // The signed session that bug coins are spent through (server/session.ts), once per page load.
+  // A failure leaves play as it is: the coin balance then reads as unavailable.
+  useEffect(() => {
+    void startSession(loadPlayer().id).then((id) => {
+      if (id !== "failed" && id !== loadPlayer().id) setPlayer(setPlayerId(id));
+    });
+  }, []);
 
   if (phase === "arena" && player.name !== null) {
     return (
@@ -475,13 +483,14 @@ function Arena(
 
 /**
  * The life-over screen, over the dimmed arena that keeps playing: the life's score, kills, the
- * best, where that stands on the top 10, the Tabs vs Spaces totals, the top 10 itself and a big
+ * best, the bug coin balance, where that stands on the top 10, the Tabs vs Spaces totals, the top 10 itself and a big
  * "Play again". Everything but the life's own numbers is what the server returned (best, rank,
  * rows and totals), polled while it shows. A tap or click anywhere on it, Enter or Space play
  * again once RESTART_DELAY_MS has passed; until then "Play again" is hidden (its space kept).
  */
 function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: string; team: Team | null; onAgain: () => void }) {
   const [best, setBest] = useState<number | null | "loading" | "failed">("loading");
+  const [coins, setCoins] = useState<number | "loading" | "failed">("loading");
   const [top, setTop] = useState<{ top: TopRow[]; me: Me | null } | "loading" | "failed">("loading");
   const [teams, setTeams] = useState<Record<Team, number> | "loading" | "failed">("loading");
   const [ready, setReady] = useState(false);
@@ -494,6 +503,7 @@ function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: 
       const keep = !first;
       first = false;
       void fetchBest(playerId).then((b) => (b !== "failed" || !keep) && setBest(b));
+      void fetchCoins().then((n) => (n !== "failed" || !keep) && setCoins(n));
       void fetchTop(playerId).then((t) => (t !== "failed" || !keep) && setTop(t));
       void fetchTeams().then((t) => (t !== "failed" || !keep) && setTeams(t));
     };
@@ -543,6 +553,7 @@ function LifeOver({ ended, playerId, team, onAgain }: { ended: Ended; playerId: 
           {fmt(kills)} {kills === 1 ? "kill" : "kills"}
           {best !== "failed" && <> · Best {best === "loading" ? "..." : best === null ? "-" : fmt(best)}</>}
         </p>
+        {coins !== "failed" && <p className="over-coins">{coins === "loading" ? "..." : coinLine(coins)}</p>}
         {rank && <p className="over-rank">{rank}</p>}
         {teams !== "failed" && <Race teams={teams} mine={team} />}
         {/* Hidden, not absent, until playing again is possible, so the layout doesn't move. */}

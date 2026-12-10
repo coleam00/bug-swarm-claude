@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { fetchBest, fetchPlaying, fetchTeams, fetchTop } from "./api";
+import { fetchBest, fetchCoins, fetchPlaying, startSession, fetchTeams, fetchTop } from "./api";
 import { TEAMS } from "../server/rules";
 
 const realFetch = globalThis.fetch;
@@ -79,4 +79,29 @@ test("fetchPlaying: the board's people playing now, else a failure instead of th
   expect(await fetchPlaying()).toBe("failed");
   respond = down;
   expect(await fetchPlaying()).toBe("failed");
+});
+
+test("fetchCoins reads the session's balance and reports a failure instead of throwing", async () => {
+  respond = () => json(200, { coins: 42, unlocks: [] });
+  expect(await fetchCoins()).toBe(42);
+  expect(url).toBe("/api/me/coins");
+  respond = () => json(200, { coins: -1 });
+  expect(await fetchCoins()).toBe("failed");
+  respond = () => json(401, { error: "no session" });
+  expect(await fetchCoins()).toBe("failed");
+  respond = down;
+  expect(await fetchCoins()).toBe("failed");
+});
+
+test("startSession returns the session's player id, or a failure", async () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  respond = () => json(200, { player: id });
+  expect(await startSession("ffffffffffffffffffffffffffffffff")).toBe(id);
+  expect(url).toBe("/api/session");
+  respond = () => json(200, { player: "not-an-id" });
+  expect(await startSession(id)).toBe("failed");
+  respond = () => json(429, { error: "too many requests" });
+  expect(await startSession(id)).toBe("failed");
+  respond = down;
+  expect(await startSession(id)).toBe("failed");
 });

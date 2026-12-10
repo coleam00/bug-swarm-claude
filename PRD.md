@@ -23,7 +23,8 @@ Release 1 played well alone, but the robot fired by itself, so there was little 
 - 3 hits put you **down**. Anyone within 110 units of you for 1 s, even moving and shooting, revives you with 1 hit left. If nobody does within 10 s, the life ends, its score is saved, and one tap drops you back in.
 - Scoring: kills score by kind; consecutive hits build a streak multiplier (x1 to x3) that a miss resets; a shot a beetle's shell blocks neither builds nor resets it; a revive scores 50. Every point counts for your team.
 - Pickups drop from kills and last a short time: review laser (shots pierce), test shield (blocks one hit), refactor bomb (clears bugs around you), CI drone (an orbiting helper that fires on its own for 12 s), invisibility cloak (bugs stop targeting you for 10 s, though contact still hurts). Your first life of a session starts with a test shield up.
-- The life-over screen shows the score, best, rank and team totals, and one tap or key starts the next life.
+- The life-over screen shows the score, best, bug coin balance, rank and team totals, and one tap or key starts the next life.
+- **Bug coins:** each bug a player kills in a saved life earns 1 coin, kept per player id. `POST /api/me/unlock` with `{"item":"hat"}` spends 50 coins to unlock the hat cosmetic, once per player (402 when short, 409 when already owned); `GET /api/me/coins` reads the balance and unlocks. Both act only for the player of a server-signed session cookie (`POST /api/session`), never for an id a request names, so nobody can spend another player's coins. Coins can never be bought with money.
 - `/board` shows the top 10 lives, the Tabs vs Spaces totals and how many people are playing now, readable on a stream.
 - Merges during the stream redeploy the game; players reconnect on their own and no life's score is lost to a deploy.
 
@@ -36,7 +37,7 @@ Release 1 played well alone, but the robot fired by itself, so there was little 
 - 20 Hz server ticks; clients predict their own movement and interpolate everything else about 100 ms behind, so controls feel immediate on a 100 ms connection.
 - Redeploy-safe: on shutdown every life in progress is ended and saved (except a 0-point life under 5 s, which is not a life); clients reconnect with backoff and reload when the server's build id changes.
 - Every name shown passes the name rules, and `bun run hide "<name>"` removes it from every board and every live arena within 5 seconds.
-- No account, no purchases, no ads, no audio.
+- No account, no purchases with money, no ads, no audio. Bug coins are earned only by playing and spent only on cosmetics (owner exception, 12/10/2026).
 
 ## Acceptance (the whole release)
 
@@ -56,7 +57,7 @@ No phase gates: the owner (the orchestrator) files small items in dependency ord
 
 ## Non-goals
 
-- Accounts, sign-in, saved progress, purchases, ads, audio.
+- Accounts, sign-in, saved progress (except bug coins and cosmetic unlocks), purchases with money, ads, audio.
 - Friendly fire, except the grenade's blast.
 - Reading YouTube chat or any outside service.
 - A matchmaking service, regions, or more than one server process.
@@ -67,4 +68,5 @@ No phase gates: the owner (the orchestrator) files small items in dependency ord
 - A run is one life. Teams stay Tabs vs Spaces. Names, moderation, `hide`, `stats`, `reset`, Railway hosting and the Dockerfile stay.
 - Scores are computed by the server, so release 1's plausibility caps and the score review hold do not apply to arena lives.
 - Bots are allowed in arenas and in tests, always named with a `bot ` prefix the name rules reserve for the server, and never on any board or in `stats`.
+- (12/10/2026) Bug coins are an exception to "no saved progress" and "no purchases": 1 coin per kill in a saved life, kept per player, spent on cosmetics (a hat for 50). Coins are earned in game and never sold for money; they give no gameplay advantage.
 - Evidence of frame rate, touch and layout: Chrome on the factory's machine, headless or with device emulation, counts. Never ask for a physical device.

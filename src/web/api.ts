@@ -96,6 +96,36 @@ export async function fetchBest(playerId: string): Promise<number | null | "fail
   return "failed";
 }
 
+/**
+ * Starts or resumes this browser's signed session (server/session.ts), offering its stored player
+ * id. Returns the id the session is for, which the browser adopts: the same one, unless another
+ * browser already claimed it.
+ */
+export async function startSession(playerId: string): Promise<string | "failed"> {
+  try {
+    const res = await call("/api/session", { method: "POST", body: JSON.stringify({ player: playerId }) });
+    const body = (await res.json()) as { player?: unknown };
+    if (res.ok && typeof body.player === "string" && /^[0-9a-f]{32}$/.test(body.player)) return body.player;
+    console.error(`session failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("session failed", err);
+  }
+  return "failed";
+}
+
+/** The session player's bug coins (1 per kill in a saved life, less what they spent on cosmetics). */
+export async function fetchCoins(): Promise<number | "failed"> {
+  try {
+    const res = await call("/api/me/coins");
+    const body = (await res.json()) as { coins?: unknown };
+    if (res.ok && count(body.coins)) return body.coins;
+    console.error(`coins failed: HTTP ${res.status}`);
+  } catch (err) {
+    console.error("coins failed", err);
+  }
+  return "failed";
+}
+
 /** People playing now (never bots), from the stream board's read (/api/board): the start screen's live line. */
 export async function fetchPlaying(): Promise<number | "failed"> {
   try {

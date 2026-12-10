@@ -13,13 +13,14 @@ This is release 2. Release 1 (a single-player survival game where the robot fire
 - Controls: on a computer, WASD or arrows move, the mouse aims, holding the left button fires, Space or Shift dashes, Q or E throws a grenade. On a phone, twin sticks: the left thumb moves, the right thumb aims and fires while held, a dash button sits above the right stick and a GRENADE button sits left of the dash button. Landscape is the best phone layout; portrait still works.
 - Short lives, instant respawn: a life usually lasts 1 to 4 minutes, and one tap or key drops you back in.
 - A big-type board page for the stream: the top 10, the team race and how many people are playing right now.
+- **Bug coins (owner exception, 12/10/2026):** every bug you kill in a life earns 1 coin, saved to your player id, and 50 coins unlock a hat cosmetic. The life-over screen shows your balance. Coins are only earned in game, never bought with money.
 
 ## It is not
 - Single-player. No mode where you play alone against a local simulation.
 - Auto-aim or auto-fire. Nothing shoots for you (a CI drone pickup is a short, visible exception you earned).
 - Player-versus-player damage, except the grenade's blast.
-- An account system or saved progress between lives.
-- Monetized: no purchases, no ads.
+- An account system or saved progress between lives, except bug coins and the cosmetics they unlock (owner exception, 12/10/2026).
+- Monetized: no purchases with money, no ads. Spending earned bug coins on a cosmetic is the one in-game purchase (owner exception, 12/10/2026).
 - Audio, this release.
 - Connected to YouTube chat or any other outside service.
 
