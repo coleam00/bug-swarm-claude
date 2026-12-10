@@ -330,10 +330,18 @@ export const COSMETIC_COST: Record<Cosmetic, number> = { hat: 50 };
 
 export const isCosmetic = (v: unknown): v is Cosmetic => typeof v === "string" && (COSMETICS as readonly string[]).includes(v);
 
-/** A player's coins: every kill of their saved lives, less what they spent. 0 for an unknown player. */
+/**
+ * A player's coins: every kill of their lives saved since a session was first issued for their id
+ * (session.ts claimPlayer), less what they spent. 0 with no session. Lives from before the claim
+ * never count: an id made before sessions has nothing to prove it is yours but knowing it, so
+ * whoever claims it first starts at 0 and nothing earned before is there to take.
+ */
 export function coinBalance(db: Database, playerId: string): number {
   const earned = db
-    .query("SELECT COALESCE(SUM(squashes), 0) AS n FROM events WHERE type = ? AND player_id = ?")
+    .query(
+      `SELECT COALESCE(SUM(e.squashes), 0) AS n FROM events e JOIN player_claims c ON c.player_id = e.player_id
+       WHERE e.type = ? AND e.player_id = ? AND e.at >= c.at`,
+    )
     .get(RUN_ENDED, playerId) as { n: number };
   const spent = db.query("SELECT COALESCE(SUM(cost), 0) AS n FROM unlocks WHERE player_id = ?").get(playerId) as { n: number };
   return earned.n - spent.n;

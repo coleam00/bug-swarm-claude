@@ -27,6 +27,7 @@ import {
   type RankEntry,
   type Team,
 } from "./db";
+import { claimPlayer } from "./session";
 
 let dir: string;
 let db: Database;
@@ -206,7 +207,9 @@ test("resetData deletes every run and player and keeps hidden names", () => {
 describe("bug coins", () => {
   const at = new Date("2026-11-28T15:00:00.000Z");
   let n = 0;
+  // Coins count from the session's claim on: these players have one from the same instant.
   const life = (playerId: string, kills: number) => {
+    claimPlayer(db, playerId, at); // a no-op once claimed
     const runId = `coin-run-${n++}`;
     upsertPlayer(db, playerId, "Robo", "tabs", at);
     recordRunStarted(db, runId, playerId, at, "tabs");
@@ -222,6 +225,19 @@ describe("bug coins", () => {
     // An abandoned run (no run_ended) earns nothing.
     recordRunStarted(db, "coin-run-open", "player-0001", at, "tabs");
     expect(coinBalance(db, "player-0001")).toBe(42);
+  });
+
+  test("lives saved before the id's session was claimed, or with no session, earn nothing", () => {
+    const id = "player-0009";
+    const before = new Date(at.getTime() - 60_000);
+    upsertPlayer(db, id, "Old", "tabs", before);
+    recordRunStarted(db, "old-run", id, before, "tabs");
+    recordRunEnded(db, { runId: "old-run", playerId: id, score: 500, squashes: 50, seconds: 60, touch: false, upgrades: [], team: "tabs" }, before);
+    expect(coinBalance(db, id)).toBe(0);
+    claimPlayer(db, id, at);
+    expect(coinBalance(db, id)).toBe(0);
+    life(id, 7);
+    expect(coinBalance(db, id)).toBe(7);
   });
 
   test("the hat costs 50, is bought once, and needs the coins", () => {

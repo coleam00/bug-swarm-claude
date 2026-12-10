@@ -185,6 +185,26 @@ describe("bug coins through the session", () => {
     expect(await (await coins(a, bobCookie)).json()).toEqual({ coins: 100, unlocks: [] });
   });
 
+  test("claiming an id nobody has a session for yet takes none of its earlier coins", async () => {
+    // The victim played before sessions existed: lives and kills on their id, no claim.
+    life(BOB, 100);
+    clock += 1000;
+    const thief = await session(app("6.6.6.6"), BOB);
+    expect(thief.player).toBe(BOB); // knowing an unclaimed id is all an id from before sessions has
+    expect(await (await coins(app(), thief.cookie)).json()).toEqual({ coins: 0, unlocks: [] });
+    expect((await unlock(app(), thief.cookie)).status).toBe(402);
+    // The victim's browser comes back: a fresh id of its own, which no one else holds.
+    const victim = await session(app("7.7.7.7"), BOB);
+    expect(victim.player).not.toBe(BOB);
+    expect(await (await coins(app(), victim.cookie)).json()).toEqual({ coins: 0, unlocks: [] });
+  });
+
+  test("two browsers claiming one id at once: exactly one gets it", async () => {
+    const a = app();
+    const [x, y] = await Promise.all([session(a, ALICE), session(app("8.8.8.8"), ALICE)]);
+    expect([x.player, y.player].filter((p) => p === ALICE)).toHaveLength(1);
+  });
+
   test("an unlock that is not JSON is refused, so a form on another site can't post it", async () => {
     const a = app();
     life(ALICE, 60);

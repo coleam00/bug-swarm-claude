@@ -10,7 +10,9 @@
 //   session was ever issued for it: the first browser to claim an id owns it. Ids are 128 random
 //   bits the server never sends to anyone else, so only the browser that made one can claim it;
 // - else a fresh id the server makes. The browser adopts whatever id comes back.
-// Every issued id is recorded as claimed, so no second browser can take it.
+// Every issued id is recorded as claimed, so no second browser can take it. Claiming proves only
+// knowing the id, so coins count from the claim on (db.ts coinBalance): whoever claims an id first
+// starts at 0, and nothing earned before is there to take.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import type { Context, Hono } from "hono";
